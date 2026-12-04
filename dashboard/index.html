@@ -1,0 +1,2520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRJ_112 — DNS filtering console</title>
+<!--
+  Stage 11 — DNS filtering console.
+
+  Plain HTML, CSS and fetch(). No framework, no build step, no dependency, no
+  external asset of any kind. Everything on this page comes from the Stage 10
+  API; there is no sample data in this file, and an empty database renders an
+  empty state rather than invented rows.
+
+  Motion carries information rather than decorating it. The five-stage rail
+  teaches the pipeline once during the intro, then becomes the component that
+  reports pipeline progress for every decision. The weight track draws the
+  weighted mean literally to scale: each module's slot is its weight, each
+  fill is its score, and the filled fraction of the track is the aggregate.
+  Excluded modules take no weight at all, so "not counted" can never be
+  mistaken for "scored zero".
+
+  Only transform and opacity are animated. No layout property is tweened.
+-->
+<style>
+  :root {
+    /* Four surface levels carry depth via hairline borders, not shadows —
+       a near-black "classified terminal" foundation. */
+    --ground:   #060606;
+    --panel:    #1f1f1f;
+    --raised:   #313131;
+    --hairline: #252525;
+    --hairline-bright: #3d3d3d;
+
+    --ink:      #ffffff;
+    --ink-soft: #e5e5e5;
+    --ink-dim:  #7a7a7a;
+
+    /* Verdict hues encode state. Muted on purpose: no neon. */
+    --allow:   #4fb286;   /* teal-green */
+    --flag:    #c9a446;   /* amber */
+    --block:   #d1574a;   /* red */
+    --unknown: #7c8ba3;   /* slate */
+
+    --signal:  #c5ff4a;   /* signal lime — interactive affordances only */
+
+    --r: 2px;
+    --sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+
+    --t-fast: 120ms;
+    --t-base: 200ms;
+    --t-slow: 450ms;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --ease-out: cubic-bezier(.16, 1, .3, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1200px 600px at 70% -10%, rgba(197,255,74,.04) 0%, transparent 60%),
+      var(--ground);
+    color: var(--ink);
+    font: 14px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .soft { color: var(--ink-soft); }
+  .dim  { color: var(--ink-dim); }
+
+  /* ===================================================================
+     Background — a sparse node graph, not decoration. Most nodes and
+     edges sit at hairline opacity (a quiet network topology). A handful
+     glow in signal lime: the same "one signal catches the threat" idea
+     the console itself embodies, read at a glance before any data loads.
+     =================================================================== */
+  .bg-graph {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+  }
+  .bg-edges line { stroke: var(--hairline-bright); stroke-width: 1; opacity: .28; }
+  .bg-nodes .bg-node { fill: var(--ink-dim); opacity: .35; }
+  .bg-nodes-flag .bg-node--flag { fill: var(--signal); opacity: .8; }
+
+  main, .honesty { position: relative; z-index: 1; }
+
+  /* ===================================================================
+     Intro — the rail draws itself, then takes its post in the header.
+     =================================================================== */
+
+  #intro {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    background: var(--ground);
+    transition: opacity 400ms var(--ease);
+  }
+  #intro.done { opacity: 0; pointer-events: none; }
+
+  #intro .card { width: min(720px, 92vw); text-align: center; }
+
+  #intro h1 {
+    font-size: clamp(20px, 3vw, 28px);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    margin: 0 0 6px;
+    opacity: 0;
+    animation: rise 500ms var(--ease-out) 120ms forwards;
+  }
+  #intro p {
+    margin: 0 0 34px;
+    color: var(--ink-soft);
+    opacity: 0;
+    animation: rise 500ms var(--ease-out) 220ms forwards;
+  }
+  #intro .skip {
+    margin-top: 30px;
+    opacity: 0;
+    animation: rise 400ms var(--ease-out) 900ms forwards;
+  }
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  /* ===================================================================
+     The pipeline rail — intro teacher, then permanent status component.
+     =================================================================== */
+
+  .rail { width: 100%; }
+  .rail svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+  .rail .track {
+    stroke: var(--hairline-bright);
+    stroke-width: 1.5;
+    fill: none;
+    stroke-dasharray: 1000;
+    stroke-dashoffset: 1000;
+  }
+  #intro .rail .track { animation: draw 620ms var(--ease-out) 260ms forwards; }
+  .rail.settled .track { stroke-dashoffset: 0; }
+
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+
+  .rail .node {
+    fill: var(--ground);
+    stroke: var(--hairline-bright);
+    stroke-width: 1.5;
+    transform-box: fill-box;
+    transform-origin: center;
+    transition: stroke var(--t-base) var(--ease), fill var(--t-base) var(--ease);
+  }
+  #intro .rail .node { opacity: 0; animation: pop 340ms var(--ease-out) forwards; }
+  @keyframes pop {
+    from { opacity: 0; transform: scale(.82); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+
+  .rail .label {
+    fill: var(--ink-dim);
+    font: 500 10px var(--sans);
+    text-anchor: middle;
+    transition: fill var(--t-base) var(--ease);
+  }
+  #intro .rail .label { opacity: 0; animation: rise 360ms var(--ease-out) forwards; }
+
+  /* A stage lights while that part of the pipeline is being worked. */
+  .rail .stage.lit .node {
+    stroke: var(--signal);
+    fill: rgba(74, 159, 216, .22);
+  }
+  .rail .stage.lit .label { fill: var(--ink); }
+
+  /* One token travels the rail during the intro. */
+  #intro .token {
+    fill: var(--signal);
+    opacity: 0;
+    animation: travel 900ms var(--ease) 620ms forwards;
+  }
+  @keyframes travel {
+    0%   { opacity: 0; transform: translateX(0); }
+    12%  { opacity: 1; }
+    88%  { opacity: 1; }
+    100% { opacity: 0; transform: translateX(var(--rail-span, 560px)); }
+  }
+
+  /* Scanning: a highlight sweeps the rail while a request is in flight. */
+  .rail .sweep { opacity: 0; }
+  .rail.scanning .sweep { opacity: 1; animation: sweep 1400ms linear infinite; }
+  @keyframes sweep {
+    from { transform: translateX(-14%); }
+    to   { transform: translateX(114%); }
+  }
+
+  /* ===================================================================
+     Frame
+     =================================================================== */
+
+  #console { opacity: 0; transition: opacity 400ms var(--ease); }
+  #console.ready { opacity: 1; }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: linear-gradient(180deg, #141414 0%, rgba(20,20,20,.92) 100%);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--hairline);
+    padding: 14px 22px;
+    display: grid;
+    /* Equal outer tracks so the rail is genuinely centred in the header,
+       regardless of how wide the title or the controls happen to be. */
+    grid-template-columns: 1fr minmax(220px, 460px) 1fr;
+    align-items: center;
+    gap: 18px;
+  }
+  /* A restrained accent line marks this as the console's own product,
+     without leaning on glow or gradient fills. */
+  header::after {
+    content: "";
+    position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+    background: linear-gradient(90deg, transparent,
+      var(--signal) 45%, var(--signal) 55%, transparent);
+    opacity: .3;
+  }
+
+  /* The DOM order is title, then the PRJ_112 line; reversing the visual
+     order gives PRJ_112 an eyebrow position above the title it names,
+     without touching the markup or anything that reads it. */
+  header > div:first-child {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    text-align: center;
+    gap: 3px;
+  }
+
+  header h1 {
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+  header .sub {
+    font: 600 10px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--ink-dim);
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--ink-soft);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    padding: 4px 11px;
+    background: var(--panel);
+    transition: color 220ms var(--ease), border-color 220ms var(--ease);
+    white-space: nowrap;
+  }
+  .pill .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ink-dim);
+    transition: background-color 220ms var(--ease);
+  }
+  .pill.ok   { color: var(--allow); border-color: rgba(79,178,134,.4); }
+  .pill.ok .dot   { background: var(--allow); }
+  .pill.warn { color: var(--flag); border-color: rgba(201,164,70,.4); }
+  .pill.warn .dot { background: var(--flag); }
+  .pill.bad  { color: var(--block); border-color: rgba(209,87,74,.45); }
+  .pill.bad .dot  { background: var(--block); }
+
+  /* A quiet technical footnote, not a warning banner: no colour fill, no
+     bright text — just a hairline and dim ink, the same register as any
+     other secondary caption on the page. */
+  .honesty {
+    margin: 0;
+    padding: 16px 22px 28px;
+    font-size: 10px;
+    line-height: 1.5;
+    color: var(--ink-dim);
+    background: transparent;
+    text-align: center;
+    max-width: 640px;
+    margin-inline: auto;
+  }
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(330px, 4fr) minmax(340px, 6fr);
+    gap: 16px;
+    padding: 16px 22px 44px;
+    align-items: start;
+    max-width: 1600px;
+    margin-inline: auto;
+  }
+
+  /* Large displays (1440p / 4K at 100% OS scaling) report a very wide CSS
+     viewport, which left the console small and stranded in one corner.
+     Scale the whole page proportionally so it keeps its designed density. */
+  @media (min-width: 2200px) and (min-height: 1000px) { html { zoom: 1.25; } }
+  @media (min-width: 2500px) and (min-height: 1300px) { html { zoom: 1.5; } }
+  @media (min-width: 3400px) and (min-height: 1800px) { html { zoom: 2; } }
+
+  section {
+    background: linear-gradient(180deg, var(--panel), #171717);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    box-shadow: 0 1px 0 rgba(255,255,255,.02) inset,
+                0 10px 24px -16px rgba(0,0,0,.6);
+  }
+
+  .stack { display: grid; gap: 16px; }
+
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  /* Section labels read as instrument labels, not article headings. */
+  .head h2 {
+    font-size: 11px; font-weight: 700; margin: 0;
+    text-transform: uppercase; letter-spacing: .06em;
+    color: var(--ink-soft);
+  }
+  .head .meta { font-size: 11.5px; color: var(--ink-dim); }
+
+  .body { padding: 14px; }
+
+  /* Panels stagger in once the console appears. */
+  .enter { opacity: 0; transform: translateY(10px); }
+  #console.ready .enter { animation: rise 420ms var(--ease-out) forwards; }
+  #console.ready .stack .enter:nth-child(1) { animation-delay: 40ms; }
+  #console.ready .stack .enter:nth-child(2) { animation-delay: 100ms; }
+  #console.ready .stack .enter:nth-child(3) { animation-delay: 160ms; }
+
+  /* ===================================================================
+     Controls
+     =================================================================== */
+
+  input, select, button {
+    font: inherit;
+    color: var(--ink);
+    background: #141414;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    padding: 6px 9px;
+    box-shadow: 0 1px 0 rgba(0,0,0,.35) inset;
+    transition: border-color var(--t-fast) var(--ease),
+                background-color var(--t-fast) var(--ease),
+                transform 80ms var(--ease);
+  }
+  input:hover, select:hover, button:hover { border-color: var(--hairline-bright); }
+  input.invalid { border-color: var(--block); }
+
+  button { cursor: pointer; background: var(--raised); }
+  button:hover { background: var(--hairline-bright); border-color: var(--signal); }
+  button:active { transform: scale(.985); }
+  button[disabled] { opacity: .45; cursor: default; transform: none; }
+
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 10px 14px; border-bottom: 1px solid var(--hairline);
+  }
+  .controls label { display: inline-flex; align-items: center; gap: 6px;
+                    font-size: 12px; color: var(--ink-soft); }
+
+  /* ===================================================================
+     Activity feed
+     =================================================================== */
+
+  .feed { max-height: 460px; overflow-y: auto; }
+
+  .row {
+    display: grid;
+    grid-template-columns: 3px 42px 1fr auto auto;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px 9px 0;
+    border-bottom: 1px solid rgba(34,48,63,.55);
+    cursor: pointer;
+    transition: background-color var(--t-fast) var(--ease),
+                transform 80ms var(--ease);
+  }
+  .row:nth-child(even) { background: rgba(255,255,255,.014); }
+  .row:hover { background: var(--raised); }
+  .row:active { transform: scale(.997); }
+  .row[aria-selected="true"] {
+    background: var(--raised);
+    box-shadow: inset 0 0 0 1px var(--hairline-bright);
+  }
+
+  .row .edge { align-self: stretch; border-radius: 0 2px 2px 0; opacity: .55; }
+  .row.fresh { animation: arrive 320ms var(--ease) both; }
+  .row.fresh .edge { animation: flare 1200ms var(--ease) forwards; }
+
+  @keyframes arrive {
+    from { opacity: 0; transform: translateY(-6px) scaleY(.98); }
+    to   { opacity: 1; transform: none; }
+  }
+  @keyframes flare {
+    0%, 35% { opacity: 1; }
+    100%    { opacity: .55; }
+  }
+
+  .row .id { font: 11.5px var(--mono); color: var(--ink-dim); text-align: right; }
+  .row .name { font: 13px var(--mono); word-break: break-all; }
+  .row .sc { font: 12px var(--mono); color: var(--ink-soft); }
+
+  .badge {
+    font-size: 11px; font-weight: 600;
+    padding: 2px 7px; border-radius: 3px;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+    transition: box-shadow 250ms var(--ease);
+  }
+  .badge.ALLOW { color: var(--allow); background: rgba(79,178,134,.12); }
+  .badge.FLAG  { color: var(--flag); background: rgba(201,164,70,.12); }
+  .badge.BLOCK { color: var(--block); background: rgba(209,87,74,.14); }
+  .badge.UNKNOWN, .badge.SERVFAIL, .badge.FORMERR { color: var(--unknown); background: rgba(124,139,163,.10); }
+  .badge.bloom { box-shadow: 0 0 0 3px rgba(209,87,74,.18); }
+  /* A decision recorded as BLOCK but never acted on must read differently. */
+  .badge.observed { border-style: dashed; }
+
+  /* Per-module presentation states (Investigation panel). Five distinct
+     reasons a module can show no risk finding, so none of them can be
+     mistaken for another. */
+  .badge.state-detected            { color: var(--signal); }
+  .badge.state-no-match            { color: var(--ink-soft); }
+  .badge.state-not-configured      { color: var(--flag); border-style: dashed; }
+  .badge.state-insufficient        { color: var(--flag); border-style: dotted; }
+  /* .badge.unavailable already covers "could not assess"; disabled and
+     skipped modules share its look — none of the three produced a score. */
+  .badge.state-active   { color: var(--allow); }
+  .badge.state-inactive { color: var(--ink-dim); border-style: dashed; }
+
+  /* ===================================================================
+     Weight track — the weighted mean, drawn to scale.
+     =================================================================== */
+
+  .track-wrap { margin: 4px 0 28px; position: relative; }
+
+  .track {
+    display: flex;
+    height: 34px;
+    border: 1px solid var(--hairline-bright);
+    border-radius: var(--r);
+    overflow: hidden;
+    background: #0a0a0a;
+  }
+
+  .slot {
+    position: relative;
+    border-right: 1px solid var(--hairline);
+    overflow: hidden;
+    min-width: 0;
+  }
+  .slot:last-child { border-right: 0; }
+
+  .slot .fill {
+    position: absolute; inset: 0;
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform var(--t-slow) var(--ease-out);
+    opacity: .82;
+  }
+  .slot .tag {
+    position: absolute; left: 7px; top: 50%;
+    transform: translateY(-50%);
+    font: 11px var(--mono);
+    color: var(--ink);
+    text-shadow: 0 1px 2px rgba(0,0,0,.65);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .slot.excluded {
+    background-image: repeating-linear-gradient(
+      45deg, rgba(124,139,163,.22) 0 5px, transparent 5px 10px);
+  }
+  .slot.excluded .tag { color: var(--ink-dim); }
+
+  .gate {
+    position: absolute; top: -3px; height: 40px; width: 1px;
+    background: var(--ink-dim);
+  }
+  .gate b {
+    position: absolute; top: 100%; left: 0;
+    transform: translateX(-50%);
+    font: 400 10px var(--sans);
+    color: var(--ink-dim);
+    white-space: nowrap;
+    padding-top: 3px;
+  }
+  .gate.hit, .gate.hit b { color: var(--ink-soft); }
+  .gate.hit { background: var(--ink-soft); }
+  .gate.pulse { animation: gatepulse 200ms var(--ease) 2; }
+  @keyframes gatepulse { 50% { box-shadow: 0 0 0 2px rgba(255,255,255,.16); } }
+
+  .score-line {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .score-line .value {
+    font: 600 26px/1 var(--mono); letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .score-line .of { font-size: 12px; color: var(--ink-dim); }
+
+  /* Modules not implemented yet: no slot, no score, no fill. */
+  .roadmap { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .roadmap span {
+    font: 11px var(--mono);
+    color: var(--ink-dim);
+    border: 1px dashed var(--hairline);
+    border-radius: 3px;
+    padding: 1px 7px;
+  }
+
+  /* ===================================================================
+     Investigation
+     =================================================================== */
+
+  .swap.leaving > * {
+    opacity: 0;
+    transform: translateX(-12px);
+    transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+  }
+
+  .reveal { opacity: 0; transform: translateY(6px); }
+  .reveal.in { animation: rise 280ms var(--ease-out) forwards; }
+
+  .module { padding: 10px 0; border-bottom: 1px solid rgba(34,48,63,.5); }
+  .module:last-child { border-bottom: 0; }
+
+  .module-head {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap;
+  }
+  .module-name { font: 13px var(--mono); }
+  .math { font: 11.5px var(--mono); color: var(--ink-soft); }
+
+  .contrib {
+    height: 6px; background: #0a0a0a; border-radius: 3px;
+    overflow: hidden; margin-top: 7px;
+  }
+  .contrib > i {
+    display: block; height: 100%;
+    background: var(--signal);
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 280ms var(--ease-out);
+  }
+  .badge.unavailable { color: var(--ink-dim); border-style: dotted; }
+
+  .contrib > i.excluded {
+    background: repeating-linear-gradient(45deg,
+      var(--hairline-bright) 0 4px, transparent 4px 8px);
+  }
+
+  .features {
+    display: grid; grid-template-columns: max-content 1fr;
+    gap: 2px 14px; font-size: 11.5px; margin: 8px 0 0;
+  }
+  .features dt { color: var(--ink-dim); }
+  .features dd { margin: 0; font-family: var(--mono); color: var(--ink-soft);
+                 word-break: break-all; }
+
+  fieldset {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r);
+    padding: 10px 12px 12px;
+    margin: 0 0 12px;
+    background: rgba(255,255,255,.016);
+  }
+  legend {
+    font-size: 10.5px; font-weight: 700; color: var(--ink-dim);
+    text-transform: uppercase; letter-spacing: .07em; padding: 0 5px;
+  }
+
+  .kv { display: grid; grid-template-columns: max-content 1fr;
+        gap: 4px 14px; font-size: 13px; margin: 0; }
+  .kv dt { color: var(--ink-dim); }
+  .kv dd { margin: 0; }
+
+  .summary {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink);
+    background: rgba(74, 159, 216, .08);
+    border-left: 2px solid var(--signal);
+    border-radius: 0 var(--r) var(--r) 0;
+    padding: 10px 13px;
+    margin: 0 0 14px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.02) inset;
+  }
+
+  .note {
+    font-size: 11.5px; color: var(--ink-dim);
+    border-left: 2px solid var(--hairline);
+    padding-left: 10px; margin: 10px 0 0;
+  }
+
+  /* Last known data stays and dims rather than vanishing. */
+  .stale { opacity: .6; transition: opacity var(--t-base) var(--ease); }
+
+  .alert {
+    margin: 0; padding: 10px 14px;
+    background: rgba(209,87,74,.10);
+    border-bottom: 1px solid rgba(209,87,74,.28);
+    color: #f0a89b; font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .empty { padding: 40px 18px; text-align: center; color: var(--ink-soft); }
+  .empty strong { display: block; color: var(--ink); font-size: 14px;
+                  font-weight: 650; margin-bottom: 8px; }
+  .empty code {
+    display: inline-block; margin-top: 10px;
+    font: 12px var(--mono); color: var(--ink);
+    background: #0a0a0a; border: 1px solid var(--hairline);
+    border-radius: 3px; padding: 4px 9px;
+  }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 0; padding: 14px; }
+  .stat {
+    padding: 2px 22px 2px 0;
+    margin-right: 22px;
+    border-right: 1px solid var(--hairline);
+  }
+  .stat:last-child { border-right: 0; margin-right: 0; padding-right: 0; }
+  .stat .n {
+    font: 600 20px/1.2 var(--mono); letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .k {
+    font-size: 10.5px; color: var(--ink-dim);
+    text-transform: uppercase; letter-spacing: .06em;
+  }
+  .stat .n.allow   { color: var(--allow); }
+  .stat .n.flag    { color: var(--flag); }
+  .stat .n.block   { color: var(--block); }
+  .stat .n.unknown { color: var(--unknown); }
+
+  /* ===================================================================
+     Responsive
+     =================================================================== */
+
+  @media (max-width: 1100px) {
+    main { grid-template-columns: minmax(300px, 5fr) minmax(300px, 6fr); }
+  }
+
+  #back { display: none; }
+
+  @media (max-width: 900px) {
+    header { grid-template-columns: 1fr auto; }
+    header .rail { grid-column: 1 / -1; }
+    main { grid-template-columns: 1fr; }
+
+    /* Investigation becomes a sheet entering from the right. */
+    #investigation {
+      position: fixed; inset: 0; z-index: 40;
+      margin: 0; border-radius: 0; overflow-y: auto;
+      transform: translateX(100%);
+      transition: transform 240ms var(--ease);
+    }
+    #investigation.open { transform: none; }
+    #back { display: inline-flex; }
+  }
+
+  @media (max-width: 560px) {
+    header, .honesty, main { padding-left: 14px; padding-right: 14px; }
+    .slot .tag { display: none; }
+    .features { grid-template-columns: 1fr; }
+    .row { grid-template-columns: 3px 1fr auto; min-height: 44px; }
+    .row .id, .row .sc { display: none; }
+    button { min-height: 44px; }
+  }
+
+  @media (pointer: coarse) {
+    .row:hover { background: none; }
+  }
+
+  /* ===================================================================
+     Theme layer — "aurora glass".
+
+     Everything above defines structure and behaviour; this layer only
+     restyles it. Glass-toned panels sit over a still aurora glow, the
+     brand reads in a cyan-to-violet gradient, and the verdict hues stay
+     the only saturated colour inside the data. Motion still uses transform
+     and opacity alone, and the reduced-motion block below overrides all
+     of it.
+     =================================================================== */
+
+  :root {
+    --ground:   #050811;
+    --panel:    rgba(17, 24, 39, .62);
+    --raised:   rgba(51, 65, 85, .55);
+    --hairline: rgba(148, 163, 184, .13);
+    --hairline-bright: rgba(148, 163, 184, .26);
+
+    --ink:      #f1f5f9;
+    --ink-soft: #cbd5e1;
+    --ink-dim:  #8d9bb3;
+
+    --allow:   #34d399;
+    --flag:    #fbbf24;
+    --block:   #f87171;
+    --unknown: #94a3b8;
+
+    --signal:  #22d3ee;
+    --violet:  #a78bfa;
+    --brand: linear-gradient(100deg, #22d3ee 0%, #818cf8 55%, #c084fc 100%);
+
+    --r: 10px;
+    --radius-lg: 18px;
+    --sans: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui,
+            -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    --mono: "Cascadia Code", "Cascadia Mono", ui-monospace, "SF Mono",
+            Menlo, Consolas, monospace;
+    --glass-shadow: 0 24px 48px -28px rgba(0, 0, 0, .85),
+                    inset 0 1px 0 rgba(255, 255, 255, .06);
+  }
+
+  body {
+    /* The aurora is painted into the page background itself: separate
+       full-screen layers had to be re-blended with every translucent panel
+       on every frame, which a 4K display on integrated graphics could not
+       keep up with. */
+    background:
+      radial-gradient(60vmax 60vmax at 6% -8%, rgba(8, 145, 178, .26), transparent 62%),
+      radial-gradient(55vmax 55vmax at 100% 12%, rgba(124, 58, 237, .24), transparent 62%),
+      radial-gradient(50vmax 50vmax at 45% 115%, rgba(15, 118, 110, .16), transparent 62%),
+      var(--ground);
+    font-size: 14px;
+    letter-spacing: .005em;
+  }
+
+  ::selection { background: rgba(34, 211, 238, .28); color: #fff; }
+
+  * { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.28) transparent; }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: rgba(148,163,184,.25); border-radius: 8px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+
+  /* -- ambient background -------------------------------------------- */
+
+  .grid-overlay {
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(148,163,184,.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148,163,184,.055) 1px, transparent 1px);
+    background-size: 56px 56px;
+    opacity: .4;
+  }
+
+  .bg-graph { opacity: .55; }
+  .bg-edges line { stroke: rgba(148, 163, 184, .35); opacity: .22; }
+  .bg-nodes .bg-node { fill: #64748b; opacity: .4; }
+  .bg-nodes-flag .bg-node--flag {
+    fill: var(--signal); opacity: .7;
+  }
+  .bg-nodes-flag .bg-node--flag:nth-child(2n) { fill: var(--violet); }
+
+  /* -- intro ------------------------------------------------------------ */
+
+  #intro {
+    background:
+      radial-gradient(900px 520px at 50% 40%, rgba(34, 211, 238, .10), transparent 65%),
+      radial-gradient(700px 420px at 70% 70%, rgba(167, 139, 250, .10), transparent 65%),
+      var(--ground);
+  }
+  #intro .card {
+    padding: 44px 40px 34px;
+    border-radius: 24px;
+    background: linear-gradient(160deg, #182134, #0b1120);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--glass-shadow);
+  }
+  #intro h1 {
+    font-size: clamp(26px, 4vw, 38px);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    background: var(--brand);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+  #intro .brand-mark { width: 54px; height: 54px; margin: 0 auto 16px; }
+  #skip {
+    background: var(--brand); color: #0b1020; border: 0;
+    font-weight: 650; padding: 10px 20px; border-radius: 999px;
+    box-shadow: 0 10px 30px -10px rgba(34, 211, 238, .55);
+  }
+  #skip:hover { background: var(--brand); transform: translateY(-1px); }
+
+  /* -- brand mark: a shield with a radar sweep --------------------------- */
+
+  .brand-mark { display: block; width: 34px; height: 34px; flex: none; }
+  .brand-mark .ring { fill: none; stroke: url(#brandgrad); stroke-width: 1.6; }
+  .brand-mark .shield {
+    fill: rgba(34, 211, 238, .10);
+    stroke: url(#brandgrad); stroke-width: 1.8; stroke-linejoin: round;
+  }
+  /* The radar turns only while work is happening: during the intro, and
+     in the header while a decision or lookup is being fetched. Idle, it
+     rests, so an idle console draws no frames at all. */
+  .brand-mark .arm { transform-box: view-box; transform-origin: 20px 21px; }
+  .brand-mark .blip { fill: var(--allow); opacity: .9; }
+  #intro .brand-mark .arm, .brand-mark.scanning .arm {
+    animation: sweep-arm 1.6s linear infinite;
+  }
+  #intro .brand-mark .blip, .brand-mark.scanning .blip {
+    animation: blip 1.6s ease-out infinite;
+  }
+  @keyframes sweep-arm { to { transform: rotate(360deg); } }
+  @keyframes blip {
+    0%, 55% { opacity: 0; }
+    62%     { opacity: 1; }
+    100%    { opacity: 0; }
+  }
+
+  /* -- header ----------------------------------------------------------- */
+
+  header {
+    background: linear-gradient(180deg, #080c18, #0a0f1d);
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    border-bottom: 1px solid var(--hairline);
+    padding: 12px 26px;
+  }
+  header::after {
+    background: linear-gradient(90deg, transparent, var(--signal) 30%,
+                                var(--violet) 70%, transparent);
+    opacity: .45; height: 1px;
+  }
+  header > div:first-child {
+    flex-direction: row; justify-content: flex-start;
+    text-align: left; gap: 12px;
+  }
+  header h1 {
+    font-size: 18px; font-weight: 700; letter-spacing: -0.015em;
+    background: var(--brand);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+  header .tagline {
+    display: block; font: 600 10px var(--mono);
+    letter-spacing: .14em; text-transform: uppercase;
+    color: var(--ink-dim); margin-top: 2px;
+  }
+
+  .pill {
+    font-size: 12px; font-weight: 600;
+    padding: 5px 12px; border-radius: 999px;
+    background: rgba(15, 23, 42, .7);
+    border-color: var(--hairline-bright);
+  }
+  .pill .dot { position: relative; width: 8px; height: 8px; }
+  .pill.ok .dot::after {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: var(--allow);
+    animation: ping 1.8s cubic-bezier(0, 0, .2, 1) 3;
+  }
+  @keyframes ping {
+    0%   { transform: scale(1);   opacity: .75; }
+    80%, 100% { transform: scale(2.6); opacity: 0; }
+  }
+  .pill.ok   { color: var(--allow); border-color: rgba(52, 211, 153, .45);
+               background: rgba(6, 78, 59, .28); }
+  .pill.warn { color: var(--flag);  border-color: rgba(251, 191, 36, .45); }
+  .pill.bad  { color: var(--block); border-color: rgba(248, 113, 113, .5); }
+
+  /* -- the pipeline rail ------------------------------------------------- */
+
+  .rail .track { stroke: rgba(148, 163, 184, .30); stroke-width: 2; }
+  .rail .node  { fill: #0b1222; stroke: rgba(148, 163, 184, .45); stroke-width: 2; }
+  .rail .label { fill: var(--ink-dim); font: 600 10px var(--sans); letter-spacing: .02em; }
+  .rail .stage.lit .node { stroke: var(--signal); fill: rgba(34, 211, 238, .22); }
+  .rail .stage.lit .label { fill: var(--ink); }
+  #intro .token { fill: var(--signal); }
+
+  /* -- layout and panels ---------------------------------------------- */
+
+  main { gap: 18px; padding: 20px 26px 48px; max-width: 1640px; }
+  .stack { gap: 18px; }
+
+  section {
+    position: relative;
+    /* Dense glass rather than backdrop-filter: a live blur behind every
+       panel is re-rendered across the whole screen on every animation
+       frame, which dropped a 4K display to ~14 fps. */
+    background: linear-gradient(165deg, #182134, #0b1120);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--glass-shadow);
+  }
+  /* A light edge along the top that brightens when the panel is in use. */
+  section::before {
+    content: ""; position: absolute; left: 18px; right: 18px; top: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .7), transparent);
+    opacity: .25;
+    transition: opacity 300ms var(--ease);
+    pointer-events: none;
+  }
+  section:hover::before, section:focus-within::before { opacity: .9; }
+
+  .head { padding: 13px 18px; border-bottom-color: var(--hairline); }
+  .head h2 {
+    display: flex; align-items: center; gap: 9px;
+    font-size: 11.5px; letter-spacing: .1em; color: var(--ink-soft);
+  }
+  .head h2::before {
+    content: ""; width: 6px; height: 6px; border-radius: 2px;
+    background: var(--brand);
+    box-shadow: 0 0 10px rgba(34, 211, 238, .7);
+  }
+  .head .meta { font: 11.5px var(--mono); }
+  .body { padding: 16px 18px; }
+
+  /* Panels enter once with a soft lift. */
+  .enter { transform: translateY(14px) scale(.985); }
+  #console.ready .enter { animation: lift-in 620ms var(--ease-out) forwards; }
+  @keyframes lift-in {
+    from { opacity: 0; transform: translateY(14px) scale(.985); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  /* -- controls --------------------------------------------------------- */
+
+  input, select, button {
+    border-radius: 10px;
+    background: rgba(2, 6, 23, .55);
+    border-color: var(--hairline-bright);
+    padding: 7px 11px;
+    box-shadow: none;
+  }
+  input:hover, select:hover { border-color: rgba(148, 163, 184, .4); }
+  input:focus, select:focus {
+    border-color: var(--signal);
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, .16);
+    outline: none;
+  }
+  input::placeholder { color: #64748b; }
+
+  button {
+    background: rgba(51, 65, 85, .55);
+    font-weight: 600;
+  }
+  button:hover {
+    background: rgba(71, 85, 105, .7);
+    border-color: rgba(34, 211, 238, .55);
+    transform: translateY(-1px);
+  }
+  button:active { transform: translateY(0) scale(.97); }
+
+  #lookup-go, #refresh {
+    background: var(--brand); color: #0b1020; border: 0;
+    box-shadow: 0 8px 22px -10px rgba(34, 211, 238, .7);
+  }
+  #lookup-go:hover, #refresh:hover { background: var(--brand); filter: brightness(1.08); }
+
+  .controls { padding: 12px 18px; gap: 10px; }
+
+  /* -- statistics: KPI tiles ------------------------------------------- */
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    gap: 10px; padding: 14px;
+  }
+  .stat {
+    position: relative; overflow: hidden;
+    margin: 0; padding: 14px 14px 12px;
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: linear-gradient(160deg, rgba(15, 23, 42, .75), rgba(2, 6, 23, .55));
+    transition: transform 220ms var(--ease), opacity 220ms var(--ease);
+  }
+  .stat:last-child { border-right: 1px solid var(--hairline); padding-right: 14px; }
+  .stat:hover { transform: translateY(-3px); }
+  .stat::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: var(--brand); opacity: .35;
+  }
+  .stat .n {
+    font: 650 clamp(18px, 1.55vw, 24px)/1.15 var(--mono); color: var(--ink);
+    white-space: nowrap;
+  }
+  .stat .k { margin-top: 4px; font-size: 10.5px; letter-spacing: .09em; }
+  .stat:has(.n.allow)::after   { background: var(--allow); opacity: .7; }
+  .stat:has(.n.flag)::after    { background: var(--flag);  opacity: .7; }
+  .stat:has(.n.block)::after   { background: var(--block); opacity: .8; }
+  .stat:has(.n.unknown)::after { background: var(--unknown); opacity: .6; }
+  .stat .n.allow { text-shadow: 0 0 18px rgba(52, 211, 153, .35); }
+  .stat .n.flag  { text-shadow: 0 0 18px rgba(251, 191, 36, .30); }
+  .stat .n.block { text-shadow: 0 0 18px rgba(248, 113, 113, .40); }
+
+  /* Tiles cascade in on the first load only; polling does not replay it. */
+  .stats.first .stat { opacity: 0; animation: tile-in 520ms var(--ease-out) forwards; }
+  .stats.first .stat:nth-child(2) { animation-delay: 60ms; }
+  .stats.first .stat:nth-child(3) { animation-delay: 120ms; }
+  .stats.first .stat:nth-child(4) { animation-delay: 180ms; }
+  .stats.first .stat:nth-child(5) { animation-delay: 240ms; }
+  .stats.first .stat:nth-child(6) { animation-delay: 300ms; }
+  .stats.first .stat:nth-child(7) { animation-delay: 360ms; }
+  @keyframes tile-in {
+    from { opacity: 0; transform: translateY(10px) scale(.96); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  /* -- activity feed ---------------------------------------------------- */
+
+  .feed { max-height: 520px; padding: 6px 8px 8px; }
+  .row {
+    border-bottom: 0;
+    border-radius: 10px;
+    padding: 10px 14px 10px 0;
+    margin: 2px 0;
+    transition: background-color 160ms var(--ease), transform 160ms var(--ease);
+  }
+  .row:nth-child(even) { background: rgba(148, 163, 184, .025); }
+  .row:hover { background: rgba(51, 65, 85, .45); transform: translateX(3px); }
+  .row[aria-selected="true"] {
+    background: linear-gradient(90deg, rgba(34, 211, 238, .14), rgba(51, 65, 85, .35));
+    box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .35);
+  }
+  .row .edge { border-radius: 4px; opacity: .9; }
+  .row .name { font-size: 13px; color: var(--ink); }
+  .row.fresh { animation: arrive-glow 520ms var(--ease-out) both; }
+  @keyframes arrive-glow {
+    from { opacity: 0; transform: translateX(-14px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .badge {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+    padding: 3px 9px; border-radius: 999px;
+  }
+  .badge.ALLOW { background: rgba(52, 211, 153, .10); border-color: rgba(52, 211, 153, .45); }
+  .badge.FLAG  { background: rgba(251, 191, 36, .10);  border-color: rgba(251, 191, 36, .5);
+                 box-shadow: 0 0 14px -6px rgba(251, 191, 36, .8); }
+  .badge.BLOCK { background: rgba(248, 113, 113, .12); border-color: rgba(248, 113, 113, .6);
+                 box-shadow: 0 0 16px -5px rgba(248, 113, 113, .85); }
+  .badge.state-detected { color: var(--signal); background: rgba(34, 211, 238, .10); }
+
+  /* -- weight track ------------------------------------------------------ */
+
+  .track {
+    height: 40px; border-radius: 12px;
+    background: rgba(2, 6, 23, .7);
+    border-color: var(--hairline-bright);
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, .5);
+  }
+  .slot { border-right-color: rgba(148, 163, 184, .14); }
+  .slot .fill { opacity: .9; }
+  .slot .tag { font-weight: 600; }
+  .gate { background: rgba(203, 213, 225, .55); }
+  .gate.hit { background: var(--signal); box-shadow: 0 0 10px var(--signal); }
+  .gate.hit b { color: var(--signal); }
+
+  .score-line .value {
+    font-size: 34px; font-weight: 700;
+    background: var(--brand);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+
+  .contrib { height: 7px; background: rgba(2, 6, 23, .7); }
+  .contrib > i { background: var(--brand); }
+
+  /* -- investigation ---------------------------------------------------- */
+
+  .module {
+    padding: 12px 12px; margin: 8px 0;
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    background: rgba(2, 6, 23, .32);
+  }
+  .module:last-child { border-bottom: 1px solid var(--hairline); }
+  .module-name { font-weight: 600; color: var(--ink); }
+
+  .summary {
+    font-size: 13.5px;
+    background: linear-gradient(100deg, rgba(34, 211, 238, .10), rgba(167, 139, 250, .07));
+    border: 1px solid rgba(34, 211, 238, .22);
+    border-left: 3px solid var(--signal);
+    border-radius: 12px;
+    padding: 12px 15px;
+  }
+
+  /* Nothing selected yet: a quiet radar instead of a bare sentence. */
+  #trace > p.dim:only-child {
+    position: relative; margin: 0;
+    padding: 118px 20px 34px; text-align: center;
+  }
+  #trace > p.dim:only-child::before,
+  #trace > p.dim:only-child::after {
+    content: ""; position: absolute; left: 50%; top: 26px;
+    width: 76px; height: 76px; margin-left: -38px; border-radius: 50%;
+  }
+  #trace > p.dim:only-child::before {
+    border: 1px solid rgba(34, 211, 238, .35);
+    background: radial-gradient(circle, rgba(34, 211, 238, .16) 0 18%,
+                transparent 19% 48%, rgba(34, 211, 238, .10) 49% 50%, transparent 51%);
+  }
+  #trace > p.dim:only-child::after {
+    background: conic-gradient(from 0deg, rgba(34, 211, 238, .45), transparent 28%);
+    animation: sweep-arm 2.4s linear 2;
+  }
+
+  fieldset { border-radius: 12px; background: rgba(2, 6, 23, .3); }
+  .note { border-left-color: rgba(34, 211, 238, .35); }
+  .alert { border-radius: 10px; margin: 10px; border: 1px solid rgba(248, 113, 113, .3); }
+
+  .empty strong {
+    font-size: 15px;
+    background: var(--brand);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+  }
+  .empty code { border-radius: 8px; background: rgba(2, 6, 23, .7); }
+
+  .honesty { color: #6b7a92; }
+
+  /* Grid and flex children default to min-width:auto and refuse to shrink
+     below their content, which pushed panels off narrow screens. */
+  main > .stack, .stack > section, .controls > * { min-width: 0; }
+  .kv { grid-template-columns: max-content minmax(0, 1fr); }
+  /* Break at spaces; split only long unbroken values such as JSON. */
+  .kv dd, .features dd { min-width: 0; word-break: normal; overflow-wrap: anywhere; }
+
+  @media (max-width: 560px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .controls input[type="text"] { flex: 1 1 120px; }
+    header .tagline { display: none; }
+    main { padding: 14px 12px 40px; }
+  }
+
+  /* ===================================================================
+     Motion layer.
+
+     Measured on this machine's integrated GPU at 3840x2160: with opaque
+     panels, everything below holds ~59-60 fps. Ambient motion lives in
+     small or pre-rasterised layers that the compositor only moves (no
+     blur filters, no translucent re-blending); everything else plays once,
+     on an event, and stops. All of it is transform and opacity.
+     =================================================================== */
+
+  /* -- ambient: two glow orbs drifting behind the panels ----------------- */
+
+  .orb {
+    position: fixed; z-index: 0; pointer-events: none;
+    width: 32vmax; height: 32vmax; border-radius: 50%;
+    opacity: .55; will-change: transform;
+  }
+  .orb.o1 {
+    left: -8vmax; top: -10vmax;
+    background: radial-gradient(circle, rgba(8, 145, 178, .5), transparent 66%);
+    animation: orb-a 22s ease-in-out infinite alternate;
+  }
+  .orb.o2 {
+    right: -8vmax; top: 16vmax;
+    background: radial-gradient(circle, rgba(124, 58, 237, .46), transparent 66%);
+    animation: orb-b 28s ease-in-out infinite alternate;
+  }
+  @keyframes orb-a { to { transform: translate3d(12vmax, 9vmax, 0) scale(1.08); } }
+  @keyframes orb-b { to { transform: translate3d(-10vmax, 12vmax, 0) scale(.94); } }
+
+  /* -- ambient: a beam gliding along the header's lower edge ------------ */
+
+  header { overflow: hidden; }
+  header .beam {
+    position: absolute; left: 0; bottom: 0; height: 2px; width: 28%;
+    pointer-events: none; will-change: transform;
+    background: linear-gradient(90deg, transparent, #22d3ee 35%, #c084fc 65%, transparent);
+    box-shadow: 0 0 12px rgba(34, 211, 238, .8);
+    animation: beam 5.5s cubic-bezier(.45, 0, .55, 1) infinite;
+  }
+  @keyframes beam {
+    0%   { transform: translateX(-110%); opacity: 0; }
+    12%  { opacity: 1; }
+    88%  { opacity: 1; }
+    100% { transform: translateX(370%); opacity: 0; }
+  }
+
+  /* -- the radar: always turning, quicker while work is in flight -------- */
+
+  header .brand-mark .arm { animation: sweep-arm 3.6s linear infinite; }
+  header .brand-mark .blip { animation: blip 3.6s ease-out infinite; }
+  header .brand-mark.scanning .arm { animation-duration: .9s; }
+  header .brand-mark.scanning .blip { animation-duration: .9s; }
+
+  /* -- the live heartbeat ---------------------------------------------- */
+
+  .pill.ok .dot::after { animation-iteration-count: infinite; }
+
+  /* -- empty investigation: a radar that keeps watching ----------------- */
+
+  #trace > p.dim:only-child::after { animation: sweep-arm 2.8s linear infinite; }
+
+  /* -- KPI tiles: shimmer on hover, flash when a value changes ---------- */
+
+  .stat::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .08), transparent);
+    transform: translateX(-120%);
+  }
+  .stat:hover::before { transition: transform 700ms var(--ease-out); transform: translateX(260%); }
+  .stat .n { display: inline-block; }
+  .stat.bump .n { animation: bump 700ms var(--ease-out); }
+  .stat.bump::after { animation: bar-flash 900ms var(--ease-out); }
+  @keyframes bump {
+    0%   { transform: translateY(0) scale(1); }
+    30%  { transform: translateY(-3px) scale(1.12); }
+    100% { transform: none; }
+  }
+  @keyframes bar-flash {
+    0%   { opacity: .35; }
+    25%  { opacity: 1; }
+    100% { opacity: .7; }
+  }
+
+  /* -- activity: a light sweep over each new decision -------------------- */
+
+  .row { position: relative; overflow: hidden; }
+  .row.fresh::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent, rgba(34, 211, 238, .16), transparent);
+    animation: row-sweep 1100ms var(--ease-out) 200ms both;
+  }
+  @keyframes row-sweep {
+    from { transform: translateX(-110%); }
+    to   { transform: translateX(260%); }
+  }
+  /* A new block announces itself once with a ripple from its badge. */
+  .row.fresh.v-BLOCK .badge { position: relative; }
+  .row.fresh.v-BLOCK .badge::after {
+    content: ""; position: absolute; inset: -2px; border-radius: 999px;
+    border: 2px solid var(--block);
+    animation: ripple 1300ms var(--ease-out) 2;
+  }
+  @keyframes ripple {
+    from { transform: scale(1);   opacity: .9; }
+    to   { transform: scale(1.9); opacity: 0; }
+  }
+
+  /* -- weight track: slots fill one after another ----------------------- */
+
+  .slot:nth-child(2) .fill { transition-delay: 70ms; }
+  .slot:nth-child(3) .fill { transition-delay: 140ms; }
+  .slot:nth-child(4) .fill { transition-delay: 210ms; }
+  .slot:nth-child(5) .fill { transition-delay: 280ms; }
+  .slot:nth-child(6) .fill { transition-delay: 350ms; }
+  .slot:nth-child(7) .fill { transition-delay: 420ms; }
+
+  /* -- investigation: module cards rise in with a slight tilt ----------- */
+
+  .module.reveal { transform: translateY(10px) scale(.985); }
+  .module.reveal.in { animation: card-in 420ms var(--ease-out) forwards; }
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(10px) scale(.985); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  /* -- gradient buttons: a shine passes on hover ------------------------ */
+
+  #lookup-go, #refresh, #skip { position: relative; overflow: hidden; }
+  #lookup-go::after, #refresh::after, #skip::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 50%;
+    pointer-events: none;
+    background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .55), transparent);
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  #lookup-go:hover::after, #refresh:hover::after, #skip:hover::after {
+    transition: transform 650ms var(--ease-out);
+    transform: translateX(260%) skewX(-18deg);
+  }
+
+  /* -- the intro gets the same ambient life ------------------------------ */
+
+  #intro .card { animation: card-float 6s ease-in-out infinite alternate; }
+  @keyframes card-float { to { transform: translateY(-6px); } }
+
+  /* ===================================================================
+     Reduced motion — the information stays, the movement goes.
+     =================================================================== */
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      animation-delay: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+    }
+    .enter, .reveal, #intro h1, #intro p, #intro .skip { opacity: 1; transform: none; }
+    .rail .track { stroke-dashoffset: 0; }
+    /* A new row holds its colour instead of sliding in. */
+    .row.fresh { animation: none; }
+    .row.fresh .edge { animation: none; opacity: 1; }
+    .rail.scanning .sweep { animation: none; opacity: 0; }
+    /* Theme layer: the ambient motion stops; every value is still shown. */
+    .bg-nodes-flag .bg-node--flag, .brand-mark .arm,
+    .pill.ok .dot::after,
+    #trace > p.dim:only-child::after { animation: none !important; }
+    .brand-mark .blip { animation: none !important; opacity: 1; }
+    .stats.first .stat { opacity: 1; animation: none; }
+    .stat:hover, .row:hover, button:hover { transform: none; }
+    /* Motion layer: ambient loops stop, one-shot effects are skipped. */
+    .orb, header .beam, #intro .card, .stat.bump .n, .stat.bump::after,
+    .row.fresh::after, .row.fresh.v-BLOCK .badge::after,
+    #trace > p.dim:only-child::after { animation: none !important; }
+    header .beam, .row.fresh::after, .row.fresh.v-BLOCK .badge::after { display: none; }
+    .stat::before, #lookup-go::after, #refresh::after, #skip::after { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="orb o1" aria-hidden="true"></div>
+<div class="orb o2" aria-hidden="true"></div>
+<div class="grid-overlay" aria-hidden="true"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="brandgrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"></stop>
+      <stop offset="1" stop-color="#c084fc"></stop>
+    </linearGradient>
+    <radialGradient id="sweepfade" cx="20" cy="21" r="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity=".05"></stop>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity=".55"></stop>
+    </radialGradient>
+  </defs>
+</svg>
+<svg class="bg-graph" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="bg-glow" x="-200%" y="-200%" width="500%" height="500%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g class="bg-edges">
+    <line x1="708.4" y1="853.6" x2="533.8" y2="856.5"/>
+<line x1="641.8" y1="821.5" x2="533.8" y2="856.5"/>
+<line x1="1554.2" y1="838.2" x2="1417.0" y2="769.4"/>
+<line x1="1223.6" y1="643.8" x2="1198.1" y2="556.2"/>
+<line x1="1239.7" y1="256.3" x2="1245.2" y2="190.6"/>
+<line x1="1066.3" y1="295.8" x2="1027.6" y2="256.2"/>
+<line x1="1427.5" y1="666.6" x2="1435.4" y2="520.4"/>
+<line x1="123.6" y1="72.6" x2="70.5" y2="56.7"/>
+<line x1="374.7" y1="538.4" x2="313.1" y2="524.5"/>
+<line x1="1522.2" y1="646.7" x2="1488.0" y2="729.9"/>
+<line x1="1066.3" y1="295.8" x2="1122.0" y2="282.6"/>
+<line x1="1481.6" y1="339.4" x2="1537.0" y2="322.7"/>
+<line x1="1239.7" y1="256.3" x2="1335.7" y2="265.8"/>
+<line x1="833.4" y1="166.9" x2="871.3" y2="108.4"/>
+<line x1="1198.1" y1="556.2" x2="1277.1" y2="590.7"/>
+<line x1="283.8" y1="356.6" x2="148.5" y2="400.6"/>
+<line x1="1262.9" y1="115.3" x2="1339.6" y2="150.2"/>
+<line x1="1427.5" y1="666.6" x2="1380.3" y2="586.8"/>
+<line x1="990.7" y1="519.0" x2="958.9" y2="436.6"/>
+<line x1="221.8" y1="732.4" x2="146.9" y2="830.0"/>
+<line x1="283.8" y1="356.6" x2="313.1" y2="524.5"/>
+<line x1="608.6" y1="212.0" x2="553.0" y2="133.7"/>
+<line x1="593.1" y1="64.8" x2="502.5" y2="79.8"/>
+<line x1="1174.0" y1="819.1" x2="1271.2" y2="879.4"/>
+<line x1="553.0" y1="133.7" x2="502.5" y2="79.8"/>
+<line x1="970.8" y1="238.6" x2="1027.6" y2="256.2"/>
+<line x1="918.0" y1="773.4" x2="917.7" y2="679.7"/>
+<line x1="676.3" y1="736.0" x2="641.8" y2="821.5"/>
+<line x1="1055.8" y1="830.0" x2="1099.4" y2="790.5"/>
+<line x1="273.6" y1="210.0" x2="357.3" y2="248.1"/>
+<line x1="1053.2" y1="431.4" x2="1043.5" y2="501.7"/>
+<line x1="121.8" y1="601.8" x2="127.8" y2="663.1"/>
+<line x1="1461.2" y1="163.9" x2="1495.9" y2="74.2"/>
+<line x1="917.7" y1="679.7" x2="878.6" y2="825.0"/>
+<line x1="1223.6" y1="643.8" x2="1277.1" y2="590.7"/>
+<line x1="1488.0" y1="729.9" x2="1554.2" y2="838.2"/>
+<line x1="121.8" y1="601.8" x2="41.0" y2="551.0"/>
+<line x1="593.1" y1="64.8" x2="553.0" y2="133.7"/>
+<line x1="1262.9" y1="115.3" x2="1245.2" y2="190.6"/>
+<line x1="986.9" y1="621.5" x2="917.7" y2="679.7"/>
+<line x1="1435.4" y1="520.4" x2="1380.3" y2="586.8"/>
+<line x1="131.4" y1="297.4" x2="148.5" y2="400.6"/>
+<line x1="1537.0" y1="322.7" x2="1401.1" y2="339.6"/>
+<line x1="123.6" y1="72.6" x2="101.3" y2="131.3"/>
+<line x1="273.6" y1="210.0" x2="264.5" y2="60.1"/>
+<line x1="27.4" y1="726.5" x2="127.8" y2="663.1"/>
+<line x1="970.8" y1="238.6" x2="964.1" y2="161.5"/>
+<line x1="729.5" y1="355.5" x2="782.2" y2="289.6"/>
+<line x1="770.7" y1="592.8" x2="708.5" y2="541.6"/>
+<line x1="708.4" y1="853.6" x2="676.3" y2="736.0"/>
+<line x1="1344.3" y1="812.3" x2="1271.2" y2="879.4"/>
+<line x1="964.1" y1="161.5" x2="871.3" y2="108.4"/>
+<line x1="833.4" y1="166.9" x2="853.5" y2="270.2"/>
+<line x1="729.5" y1="355.5" x2="769.7" y2="438.9"/>
+<line x1="1055.8" y1="830.0" x2="1174.0" y2="819.1"/>
+<line x1="221.8" y1="732.4" x2="214.9" y2="676.6"/>
+<line x1="1053.2" y1="431.4" x2="1063.6" y2="375.8"/>
+<line x1="498.9" y1="576.5" x2="526.8" y2="664.5"/>
+<line x1="1262.9" y1="115.3" x2="1159.6" y2="127.2"/>
+<line x1="127.8" y1="663.1" x2="63.1" y2="651.0"/>
+<line x1="1367.8" y1="99.6" x2="1339.6" y2="150.2"/>
+<line x1="918.0" y1="773.4" x2="878.6" y2="825.0"/>
+<line x1="1344.3" y1="812.3" x2="1417.0" y2="769.4"/>
+<line x1="374.7" y1="538.4" x2="498.9" y2="576.5"/>
+<line x1="1427.5" y1="666.6" x2="1488.0" y2="729.9"/>
+<line x1="1135.1" y1="371.3" x2="1063.6" y2="375.8"/>
+<line x1="1488.0" y1="729.9" x2="1417.0" y2="769.4"/>
+<line x1="676.3" y1="736.0" x2="526.8" y2="664.5"/>
+<line x1="729.5" y1="355.5" x2="630.1" y2="304.2"/>
+<line x1="101.3" y1="131.3" x2="70.5" y2="56.7"/>
+<line x1="1105.5" y1="594.1" x2="1043.5" y2="501.7"/>
+<line x1="1027.6" y1="256.2" x2="1087.2" y2="206.1"/>
+<line x1="853.5" y1="270.2" x2="782.2" y2="289.6"/>
+<line x1="126.2" y1="463.7" x2="41.0" y2="551.0"/>
+<line x1="1367.8" y1="99.6" x2="1495.9" y2="74.2"/>
+<line x1="1189.4" y1="390.5" x2="1249.5" y2="373.0"/>
+<line x1="708.5" y1="541.6" x2="665.5" y2="492.0"/>
+<line x1="1461.2" y1="163.9" x2="1367.8" y2="99.6"/>
+<line x1="1427.5" y1="666.6" x2="1522.2" y2="646.7"/>
+<line x1="1367.8" y1="99.6" x2="1262.9" y2="115.3"/>
+<line x1="1245.2" y1="190.6" x2="1159.6" y2="127.2"/>
+<line x1="901.2" y1="400.2" x2="958.9" y2="436.6"/>
+<line x1="1105.5" y1="594.1" x2="1198.1" y2="556.2"/>
+<line x1="27.4" y1="726.5" x2="63.1" y2="651.0"/>
+<line x1="769.7" y1="438.9" x2="901.2" y2="400.2"/>
+<line x1="1099.4" y1="790.5" x2="1174.0" y2="819.1"/>
+<line x1="101.3" y1="131.3" x2="133.6" y2="177.6"/>
+<line x1="357.3" y1="248.1" x2="364.8" y2="185.5"/>
+<line x1="27.4" y1="726.5" x2="146.9" y2="830.0"/>
+<line x1="63.1" y1="651.0" x2="41.0" y2="551.0"/>
+<line x1="1481.6" y1="339.4" x2="1401.1" y2="339.6"/>
+<line x1="123.6" y1="72.6" x2="264.5" y2="60.1"/>
+<line x1="990.7" y1="519.0" x2="1043.5" y2="501.7"/>
+<line x1="127.8" y1="663.1" x2="214.9" y2="676.6"/>
+<line x1="118.7" y1="231.0" x2="133.6" y2="177.6"/>
+<line x1="273.6" y1="210.0" x2="364.8" y2="185.5"/>
+<line x1="769.7" y1="438.9" x2="665.5" y2="492.0"/>
+<line x1="770.7" y1="592.8" x2="665.5" y2="492.0"/>
+<line x1="126.2" y1="463.7" x2="148.5" y2="400.6"/>
+<line x1="630.1" y1="304.2" x2="608.6" y2="212.0"/>
+<line x1="1135.1" y1="371.3" x2="1249.5" y2="373.0"/>
+<line x1="357.3" y1="248.1" x2="283.8" y2="356.6"/>
+<line x1="121.8" y1="601.8" x2="63.1" y2="651.0"/>
+<line x1="1122.0" y1="282.6" x2="1087.2" y2="206.1"/>
+<line x1="118.7" y1="231.0" x2="131.4" y2="297.4"/>
+<line x1="127.8" y1="663.1" x2="221.8" y2="732.4"/>
+<line x1="1189.4" y1="390.5" x2="1135.1" y2="371.3"/>
+<line x1="1335.7" y1="265.8" x2="1401.1" y2="339.6"/>
+<line x1="708.4" y1="853.6" x2="641.8" y2="821.5"/>
+<line x1="986.9" y1="621.5" x2="990.7" y2="519.0"/>
+  </g>
+  <g class="bg-nodes">
+    <circle class="bg-node" cx="782.2" cy="289.6" r="2.1"/>
+    <circle class="bg-node" cx="990.7" cy="519.0" r="2.1"/>
+    <circle class="bg-node" cx="770.7" cy="592.8" r="2.1"/>
+<circle class="bg-node" cx="986.9" cy="621.5" r="2.1"/>
+<circle class="bg-node" cx="1427.5" cy="666.6" r="2.1"/>
+<circle class="bg-node" cx="273.6" cy="210.0" r="2.1"/>
+<circle class="bg-node" cx="729.5" cy="355.5" r="2.1"/>
+<circle class="bg-node" cx="1522.2" cy="646.7" r="2.1"/>
+<circle class="bg-node" cx="374.7" cy="538.4" r="2.1"/>
+<circle class="bg-node" cx="1461.2" cy="163.9" r="2.1"/>
+<circle class="bg-node" cx="970.8" cy="238.6" r="2.1"/>
+<circle class="bg-node" cx="121.8" cy="601.8" r="2.1"/>
+<circle class="bg-node" cx="498.9" cy="576.5" r="2.1"/>
+<circle class="bg-node" cx="1435.4" cy="520.4" r="2.1"/>
+<circle class="bg-node" cx="118.7" cy="231.0" r="2.1"/>
+<circle class="bg-node" cx="27.4" cy="726.5" r="2.1"/>
+<circle class="bg-node" cx="833.4" cy="166.9" r="2.1"/>
+<circle class="bg-node" cx="1055.8" cy="830.0" r="2.1"/>
+<circle class="bg-node" cx="357.3" cy="248.1" r="2.1"/>
+<circle class="bg-node" cx="918.0" cy="773.4" r="2.1"/>
+
+<circle class="bg-node" cx="964.1" cy="161.5" r="2.1"/>
+<circle class="bg-node" cx="127.8" cy="663.1" r="2.1"/>
+<circle class="bg-node" cx="871.3" cy="108.4" r="2.1"/>
+<circle class="bg-node" cx="769.7" cy="438.9" r="2.1"/>
+<circle class="bg-node" cx="126.2" cy="463.7" r="2.1"/>
+<circle class="bg-node" cx="1105.5" cy="594.1" r="2.1"/>
+<circle class="bg-node" cx="1481.6" cy="339.4" r="2.1"/>
+<circle class="bg-node" cx="630.1" cy="304.2" r="2.1"/>
+<circle class="bg-node" cx="1367.8" cy="99.6" r="2.1"/>
+<circle class="bg-node" cx="917.7" cy="679.7" r="2.1"/>
+<circle class="bg-node" cx="1189.4" cy="390.5" r="2.1"/>
+<circle class="bg-node" cx="131.4" cy="297.4" r="2.1"/>
+<circle class="bg-node" cx="593.1" cy="64.8" r="2.1"/>
+<circle class="bg-node" cx="1537.0" cy="322.7" r="2.1"/>
+<circle class="bg-node" cx="708.4" cy="853.6" r="2.1"/>
+<circle class="bg-node" cx="1239.7" cy="256.3" r="2.1"/>
+<circle class="bg-node" cx="1488.0" cy="729.9" r="2.1"/>
+<circle class="bg-node" cx="901.2" cy="400.2" r="2.1"/>
+<circle class="bg-node" cx="1344.3" cy="812.3" r="2.1"/>
+<circle class="bg-node" cx="1066.3" cy="295.8" r="2.1"/>
+<circle class="bg-node" cx="1380.3" cy="586.8" r="2.1"/>
+<circle class="bg-node" cx="1099.4" cy="790.5" r="2.1"/>
+<circle class="bg-node" cx="708.5" cy="541.6" r="2.1"/>
+<circle class="bg-node" cx="221.8" cy="732.4" r="2.1"/>
+<circle class="bg-node" cx="853.5" cy="270.2" r="2.1"/>
+<circle class="bg-node" cx="1335.7" cy="265.8" r="2.1"/>
+<circle class="bg-node" cx="148.5" cy="400.6" r="2.1"/>
+<circle class="bg-node" cx="665.5" cy="492.0" r="2.1"/>
+<circle class="bg-node" cx="1027.6" cy="256.2" r="2.1"/>
+<circle class="bg-node" cx="123.6" cy="72.6" r="2.1"/>
+<circle class="bg-node" cx="878.6" cy="825.0" r="2.1"/>
+<circle class="bg-node" cx="1174.0" cy="819.1" r="2.1"/>
+<circle class="bg-node" cx="1135.1" cy="371.3" r="2.1"/>
+<circle class="bg-node" cx="676.3" cy="736.0" r="2.1"/>
+<circle class="bg-node" cx="146.9" cy="830.0" r="2.1"/>
+<circle class="bg-node" cx="313.1" cy="524.5" r="2.1"/>
+<circle class="bg-node" cx="1043.5" cy="501.7" r="2.1"/>
+<circle class="bg-node" cx="1122.0" cy="282.6" r="2.1"/>
+<circle class="bg-node" cx="1495.9" cy="74.2" r="2.1"/>
+<circle class="bg-node" cx="101.3" cy="131.3" r="2.1"/>
+<circle class="bg-node" cx="1262.9" cy="115.3" r="2.1"/>
+<circle class="bg-node" cx="364.8" cy="185.5" r="2.1"/>
+<circle class="bg-node" cx="1271.2" cy="879.4" r="2.1"/>
+<circle class="bg-node" cx="608.6" cy="212.0" r="2.1"/>
+<circle class="bg-node" cx="133.6" cy="177.6" r="2.1"/>
+<circle class="bg-node" cx="1554.2" cy="838.2" r="2.1"/>
+<circle class="bg-node" cx="1417.0" cy="769.4" r="2.1"/>
+
+<circle class="bg-node" cx="63.1" cy="651.0" r="2.1"/>
+<circle class="bg-node" cx="1245.2" cy="190.6" r="2.1"/>
+<circle class="bg-node" cx="958.9" cy="436.6" r="2.1"/>
+<circle class="bg-node" cx="1063.6" cy="375.8" r="2.1"/>
+<circle class="bg-node" cx="264.5" cy="60.1" r="2.1"/>
+<circle class="bg-node" cx="1159.6" cy="127.2" r="2.1"/>
+<circle class="bg-node" cx="41.0" cy="551.0" r="2.1"/>
+<circle class="bg-node" cx="641.8" cy="821.5" r="2.1"/>
+<circle class="bg-node" cx="70.5" cy="56.7" r="2.1"/>
+<circle class="bg-node" cx="1198.1" cy="556.2" r="2.1"/>
+<circle class="bg-node" cx="1401.1" cy="339.6" r="2.1"/>
+<circle class="bg-node" cx="1339.6" cy="150.2" r="2.1"/>
+<circle class="bg-node" cx="1249.5" cy="373.0" r="2.1"/>
+<circle class="bg-node" cx="526.8" cy="664.5" r="2.1"/>
+<circle class="bg-node" cx="502.5" cy="79.8" r="2.1"/>
+<circle class="bg-node" cx="1277.1" cy="590.7" r="2.1"/>
+<circle class="bg-node" cx="533.8" cy="856.5" r="2.1"/>
+  </g>
+  <g class="bg-nodes-flag" filter="url(#bg-glow)">
+    <circle class="bg-node bg-node--flag" cx="214.9" cy="676.6" r="4.5"/>
+    <circle class="bg-node bg-node--flag" cx="283.8" cy="356.6" r="4.5"/>
+    <circle class="bg-node bg-node--flag" cx="1053.2" cy="431.4" r="4.5"/>
+
+
+<circle class="bg-node bg-node--flag" cx="553.0" cy="133.7" r="4.5"/>
+<circle class="bg-node bg-node--flag" cx="1223.6" cy="643.8" r="4.5"/>
+<circle class="bg-node bg-node--flag" cx="1087.2" cy="206.1" r="4.5"/>
+  </g>
+</svg>
+
+<!-- ===== Intro: the rail draws itself, then takes its post ============ -->
+<div id="intro" role="dialog" aria-label="Introduction">
+  <div class="card">
+    <svg class="brand-mark" viewBox="0 0 40 42" aria-hidden="true" focusable="false">
+        <path class="shield" d="M20 3 L35 9 V20 C35 29 28.5 35.5 20 39 C11.5 35.5 5 29 5 20 V9 Z"></path>
+        <circle class="ring" cx="20" cy="21" r="9" opacity=".55"></circle>
+        <g class="arm"><path d="M20 21 L20 12 A9 9 0 0 1 28.4 17.8 Z" fill="url(#sweepfade)"></path></g>
+        <circle class="blip" cx="24.5" cy="16.5" r="1.6"></circle>
+      </svg>
+    <h1 align="center">DNS filtering console</h1>
+    <p class="soft">Every query is scored by independent signals, combined into
+       one risk decision, and recorded with the reasoning behind it.</p>
+    <div class="rail" id="intro-rail"></div>
+    <div class="skip"><button id="skip">Enter the console</button></div>
+  </div>
+</div>
+
+<!-- ===== Console ===================================================== -->
+<div id="console">
+
+  <header>
+    <div>
+      <svg class="brand-mark" viewBox="0 0 40 42" aria-hidden="true" focusable="false">
+        <path class="shield" d="M20 3 L35 9 V20 C35 29 28.5 35.5 20 39 C11.5 35.5 5 29 5 20 V9 Z"></path>
+        <circle class="ring" cx="20" cy="21" r="9" opacity=".55"></circle>
+        <g class="arm"><path d="M20 21 L20 12 A9 9 0 0 1 28.4 17.8 Z" fill="url(#sweepfade)"></path></g>
+        <circle class="blip" cx="24.5" cy="16.5" r="1.6"></circle>
+      </svg>
+      <div>
+        <h1>DNS filtering console</h1>
+        <span class="tagline">PRJ_112 &middot; threat-intelligence DNS filter</span>
+      </div>
+    </div>
+    <div class="rail" id="head-rail"></div>
+    <div style="justify-self:end; display:flex; gap:8px; align-items:center">
+      <button id="back">Back</button>
+      <span class="pill" id="conn"><span class="dot"></span><span id="conn-text">Connecting</span></span>
+      <button id="signout" style="display:none">Sign out</button>
+    </div>
+    <i class="beam" aria-hidden="true"></i>
+  </header>
+
+  <main>
+    <div class="stack">
+
+      <section class="enter" aria-label="Summary">
+        <div class="stats" id="stats"><span class="dim">Loading&hellip;</span></div>
+      </section>
+
+      <section class="enter" aria-label="Activity">
+        <div class="head">
+          <h2>Activity</h2>
+          <span class="meta" id="feed-count"></span>
+        </div>
+        <div class="controls">
+          <label>Verdict
+            <select id="filter-verdict">
+              <option value="">all</option>
+              <option>ALLOW</option><option>FLAG</option><option>BLOCK</option>
+              <option>UNKNOWN</option><option>SERVFAIL</option><option>FORMERR</option>
+            </select>
+          </label>
+          <input type="text" id="filter-qname" placeholder="name starts with…"
+                 size="14" aria-label="Filter by domain name prefix">
+          <button id="refresh">Refresh</button>
+          <label><input type="checkbox" id="auto" checked> live</label>
+        </div>
+        <div id="feed-error"></div>
+        <div class="feed" id="feed"></div>
+      </section>
+
+      <section class="enter" aria-label="Check a domain">
+        <div class="head"><h2>Check a domain</h2></div>
+        <div class="body">
+          <div style="display:flex; gap:8px; flex-wrap:wrap">
+            <input type="text" id="lookup-domain" placeholder="example.com"
+                   size="20" aria-label="Domain to check">
+            <button id="lookup-go">Score it</button>
+          </div>
+          <p class="note">Scores the name now using this API process&rsquo;s own
+             engine. Nothing is enforced and no DNS response is sent, so this
+             cannot block anything.</p>
+          <div id="lookup-out" class="swap"></div>
+        </div>
+      </section>
+
+      <section class="enter" aria-label="Devices needing attention">
+        <div class="head">
+          <h2>Devices needing attention</h2>
+          <span class="meta" id="alerts-meta"></span>
+        </div>
+        <div class="body" id="alerts"><p class="dim">Loading&hellip;</p></div>
+      </section>
+
+    </div>
+
+    <div class="stack">
+
+      <section id="investigation" aria-label="Investigation">
+        <div class="head">
+          <h2>Investigation</h2>
+          <span class="meta" id="trace-id"></span>
+        </div>
+        <div class="body swap" id="trace">
+          <p class="dim">Select a decision to see which signals produced it.</p>
+        </div>
+      </section>
+
+      <section class="enter" aria-label="Configuration">
+        <div class="head"><h2>Configuration</h2></div>
+        <div class="body" id="mode"><p class="dim">Loading&hellip;</p></div>
+      </section>
+
+    </div>
+  </main>
+
+  <p class="honesty">
+    Local development only &mdash; no authentication. These are internal debug signals,
+    not evaluation metrics: accuracy has not yet been measured against any labelled set.
+  </p>
+</div>
+
+<script>
+"use strict";
+
+/* Served from the API's own origin, so no host is configured anywhere. */
+const API = "";
+
+const $ = (id) => document.getElementById(id);
+const VERDICTS = ["ALLOW", "FLAG", "BLOCK", "UNKNOWN", "SERVFAIL", "FORMERR"];
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* The pipeline the rail depicts, and the order stages light in. */
+const STAGES = ["Query", "Signals", "Aggregation", "Verdict", "Enforcement"];
+
+/* Detection roadmap. What actually exists is decided by the live /mode
+   response: `available_modules` lists what this build can construct, and
+   `modules` lists what this engine is running. A module that exists but is
+   switched off must not be labelled "not implemented", and neither is ever
+   given a score or a slot on the weight track. */
+const ROADMAP = ["ti", "nrd", "typosquat", "dga", "beaconing", "rdap"];
+let availableModules = [];
+
+let seenIds = new Set();
+let selectedId = null;
+let lastScore = 0;
+let timer = null;
+let connState = null;
+let statsShown = false;
+let lastStatValues = {};
+
+/* Counts a tile from its previous value to the new one. Reduced motion
+   sets the value directly; nothing is ever withheld. */
+function countUp(el, from, to) {
+  if (REDUCED || from === to) { el.textContent = to; return; }
+  const start = performance.now(), span = 700;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / span);
+    const eased = 1 - Math.pow(1 - t, 3);
+    el.textContent = Math.round(from + (to - from) * eased);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/* -- helpers ------------------------------------------------------------ */
+
+function esc(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function num(value, places = 3) {
+  return (value === null || value === undefined)
+    ? "—" : Number(value).toFixed(places);
+}
+
+function verdictClass(verdict) {
+  return VERDICTS.includes(verdict) ? verdict : "UNKNOWN";
+}
+
+function badge(verdict, extra) {
+  return `<span class="badge ${verdictClass(verdict)} ${extra || ""}">${esc(verdict)}</span>`;
+}
+
+/* Per-module presentation states. The five states below (plus "disabled" and
+   "skipped") are what `api.module_presentation.classify` already computed
+   server-side from the module's real `status` and `features` — the page
+   only picks a label and a colour for a state it has been told, never
+   derives one of its own from a raw score. See api/module_presentation.py
+   for what each state means and which evidence produces it. */
+const MODULE_STATES = {
+  detected:                  { label: "DETECTED",                  cls: "state-detected" },
+  no_match:                  { label: "NO MATCH",                  cls: "state-no-match" },
+  not_configured:             { label: "NOT CONFIGURED",            cls: "state-not-configured" },
+  insufficient_observations:  { label: "INSUFFICIENT OBSERVATIONS", cls: "state-insufficient" },
+  unavailable:                { label: "UNAVAILABLE",               cls: "unavailable" },
+  disabled:                   { label: "DISABLED",                  cls: "unavailable" },
+  skipped:                    { label: "SKIPPED",                   cls: "unavailable" },
+};
+
+function moduleStateBadge(state) {
+  const meta = MODULE_STATES[state]
+    || { label: (state || "unknown").toUpperCase().replace(/_/g, " "),
+        cls: "unavailable" };
+  return `<span class="badge ${meta.cls}">${esc(meta.label)}</span>`;
+}
+
+/* A 401 anywhere means the session has ended — expired, or signed out in
+   another tab. Sending the browser back to the login page is the honest
+   response; continuing to poll would just produce errors. */
+function handleUnauthorised(response) {
+  if (response.status === 401) {
+    window.location.replace("/login");
+    return true;
+  }
+  return false;
+}
+
+async function get(path) {
+  const response = await fetch(API + path, {
+    headers: { Accept: "application/json" },
+    credentials: "same-origin"
+  });
+  if (handleUnauthorised(response)) throw new Error("session ended");
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || `${response.status} ${response.statusText}`);
+  return body;
+}
+
+async function send(path, method, payload) {
+  const response = await fetch(API + path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(payload)
+  });
+  if (handleUnauthorised(response)) throw new Error("session ended");
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.detail || `${response.status} ${response.statusText}`);
+  return body;
+}
+
+/* -- the rail ----------------------------------------------------------- */
+
+function buildRail(host, width, height) {
+  const pad = 26;
+  const span = width - pad * 2;
+  const step = span / (STAGES.length - 1);
+  const y = height * 0.42;
+
+  const stages = STAGES.map((label, i) => {
+    const x = pad + step * i;
+    return `<g class="stage">
+        <circle class="node" cx="${x}" cy="${y}" r="5"></circle>
+        <text class="label" x="${x}" y="${y + 19}">${esc(label)}</text>
+      </g>`;
+  }).join("");
+
+  host.style.setProperty("--rail-span", span + "px");
+  host.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img"
+      aria-label="Pipeline: ${STAGES.join(", ")}">
+      <defs>
+        <linearGradient id="sweepgrad" x1="0" x2="1">
+          <stop offset="0"  stop-color="#22d3ee" stop-opacity="0"></stop>
+          <stop offset=".5" stop-color="#22d3ee" stop-opacity=".5"></stop>
+          <stop offset="1"  stop-color="#22d3ee" stop-opacity="0"></stop>
+        </linearGradient>
+      </defs>
+      <line class="track" x1="${pad}" y1="${y}" x2="${pad + span}" y2="${y}"></line>
+      <rect class="sweep" x="${pad}" y="${y - 4}" width="${span * 0.16}"
+            height="8" fill="url(#sweepgrad)" rx="4"></rect>
+      ${stages}
+      <circle class="token" cx="${pad}" cy="${y}" r="3.5"></circle>
+    </svg>`;
+}
+
+function lightStages(host, count) {
+  host.querySelectorAll(".stage").forEach((stage, i) =>
+    stage.classList.toggle("lit", i < count));
+}
+
+/** Walks the rail one stage at a time. Doubles as the loading state. */
+function runRail(host) {
+  if (REDUCED) { lightStages(host, STAGES.length); return; }
+  let i = 0;
+  lightStages(host, 0);
+  const tick = () => {
+    i += 1;
+    lightStages(host, i);
+    if (i < STAGES.length) setTimeout(tick, 90);
+  };
+  setTimeout(tick, 40);
+}
+
+function scanning(on) {
+  $("head-rail").classList.toggle("scanning", on && !REDUCED);
+  const mark = document.querySelector("header .brand-mark");
+  if (mark) mark.classList.toggle("scanning", on && !REDUCED);
+}
+
+/* -- intro -------------------------------------------------------------- */
+
+function enterConsole() {
+  const intro = $("intro");
+  if (!intro || intro.classList.contains("done")) return;
+  intro.classList.add("done");
+  $("console").classList.add("ready");
+  $("head-rail").classList.add("settled");
+  lightStages($("head-rail"), STAGES.length);
+  setTimeout(() => intro.remove(), 450);
+}
+
+function startIntro() {
+  buildRail($("intro-rail"), 620, 74);
+  buildRail($("head-rail"), 560, 46);
+  $("head-rail").classList.add("settled");
+
+  if (REDUCED) { enterConsole(); return; }
+
+  const rail = $("intro-rail");
+  rail.querySelectorAll(".stage").forEach((stage, i) => {
+    stage.querySelector(".node").style.animationDelay = (300 + i * 90) + "ms";
+    stage.querySelector(".label").style.animationDelay = (660 + i * 90) + "ms";
+    setTimeout(() => stage.classList.add("lit"), 700 + i * 110);
+  });
+
+  setTimeout(enterConsole, 1750);
+}
+
+$("skip").addEventListener("click", enterConsole);
+document.addEventListener("keydown", (event) => {
+  const intro = $("intro");
+  if (!intro || intro.classList.contains("done")) return;
+  if (event.key === "Escape" || event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    enterConsole();
+  }
+});
+
+/* -- connection status: animates only when it changes -------------------- */
+
+function setStatus(state, label) {
+  if (connState === state) return;
+  connState = state;
+  const pill = $("conn");
+  pill.classList.remove("ok", "warn", "bad");
+  pill.classList.add(state);
+  $("conn-text").textContent = label;
+}
+
+/* -- statistics --------------------------------------------------------- */
+
+async function loadStats() {
+  try {
+    const stats = await get("/stats");
+    const counts = stats.verdicts || {};
+    const cells = [
+      ["queries", stats.totals.queries, ""],
+      ["allowed", counts.ALLOW || 0, "allow"],
+      ["flagged", counts.FLAG || 0, "flag"],
+      ["blocked", counts.BLOCK || 0, "block"],
+      ["unknown", counts.UNKNOWN || 0, "unknown"],
+      ["mean added latency", num(stats.latency_ms.avg_added, 3) + " ms", ""],
+      ["feeds loaded", (stats.feeds || []).length, ""]
+    ];
+    $("stats").classList.remove("stale");
+    if (!statsShown) {
+      /* Cascade once; the class comes off before the next 5s poll redraws. */
+      $("stats").classList.add("first");
+      statsShown = true;
+      setTimeout(() => $("stats").classList.remove("first"), 1200);
+    }
+    $("stats").innerHTML = cells.map(([k, v, tone]) =>
+      `<div class="stat"><div class="n ${tone}">${esc(v)}</div>
+        <div class="k">${esc(k)}</div></div>`).join("");
+
+    /* Numbers count up on first load and whenever they change, and the
+       changed tile flashes its accent bar. */
+    const previous = lastStatValues;
+    lastStatValues = {};
+    $("stats").querySelectorAll(".stat").forEach((tile, i) => {
+      const [k, v] = cells[i];
+      lastStatValues[k] = v;
+      if (typeof v !== "number") return;
+      const before = previous[k];
+      if (before === undefined) {
+        countUp(tile.querySelector(".n"), 0, v);
+      } else if (before !== v) {
+        tile.classList.add("bump");
+        countUp(tile.querySelector(".n"), before, v);
+      }
+    });
+  } catch (err) {
+    if ($("stats").querySelector(".stat")) {
+      $("stats").classList.add("stale");   /* keep last known, mark it stale */
+    } else {
+      $("stats").innerHTML =
+        `<span class="dim">Statistics unavailable: ${esc(err.message)}</span>`;
+    }
+  }
+}
+
+/* -- device alerts ------------------------------------------------------ */
+
+/* A device reaching several distinct blocked or flagged domains in the last
+   hour. Computed by the API from stored decisions; the page only renders. */
+async function loadAlerts() {
+  try {
+    const data = await get("/alerts?window_s=3600&min_domains=3");
+    const list = data.alerts || [];
+    $("alerts-meta").textContent = `${list.length} in the last hour`;
+    $("alerts").classList.remove("stale");
+    if (!list.length) {
+      $("alerts").innerHTML = `<p class="dim">No device has reached
+        ${esc(data.min_domains)} or more distinct blocked or flagged domains
+        in the last hour.</p>`;
+      return;
+    }
+    $("alerts").innerHTML = list.map((a) => `
+      <div style="border-left:3px solid var(${a.severity === "high" ? "--block" : "--flag"});
+                  padding:6px 10px; margin:0 0 10px">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+          <span class="mono">client ${esc(a.client_hash)}</span>
+          ${badge(a.severity === "high" ? "BLOCK" : "FLAG", "")}
+          <span class="dim" style="font-size:11.5px">${esc(a.severity)} &middot;
+            ${esc(a.distinct_domains)} domains &middot;
+            ${esc(a.blocked_domains)} blocked &middot;
+            ${esc(a.risky_queries)} queries</span>
+        </div>
+        <div class="mono dim" style="font-size:11.5px; margin-top:4px; word-break:break-all">
+          ${a.top_domains.map((d) => `${esc(d.qname)} &times;${esc(d.count)}`).join("<br>")}
+        </div>
+      </div>`).join("") +
+      `<p class="note">${esc(data.note)}</p>`;
+  } catch (err) {
+    if ($("alerts").querySelector(".mono")) {
+      $("alerts").classList.add("stale");   /* keep last known, mark it stale */
+    } else {
+      $("alerts").innerHTML =
+        `<span class="dim">Alerts unavailable: ${esc(err.message)}</span>`;
+    }
+  }
+}
+
+/* -- activity feed ------------------------------------------------------ */
+
+function emptyState() {
+  return `<div class="empty">
+      <strong>No decisions stored yet</strong>
+      Start the DNS proxy and send it a query, then this feed will fill.
+      <div><code>python -m proxy.dns_proxy</code></div>
+    </div>`;
+}
+
+async function loadFeed() {
+  const params = new URLSearchParams({ limit: "50" });
+  const verdict = $("filter-verdict").value;
+  const qname = $("filter-qname").value.trim();
+  if (verdict) params.set("verdict", verdict);
+  if (qname) params.set("qname", qname);
+
+  try {
+    const page = await get("/decisions?" + params.toString());
+    $("feed-error").innerHTML = "";
+    $("feed").classList.remove("stale");
+    setStatus("ok", "Connected");
+    $("feed-count").textContent = page.total ? `${page.count} of ${page.total}` : "";
+
+    if (!page.decisions.length) {
+      $("feed").innerHTML = (verdict || qname)
+        ? `<div class="empty"><strong>Nothing matches that filter</strong>
+             Clear it to see all stored decisions.</div>`
+        : emptyState();
+      seenIds = new Set();
+      return;
+    }
+
+    const known = seenIds;
+    const markup = page.decisions.map((d) => {
+      const isNew = known.size > 0 && !known.has(d.id);
+      const enforced = d.enforcement && d.enforcement.applied;
+      const hue = `var(--${verdictClass(d.verdict).toLowerCase()})`;
+      const name = d.qname === null ? "(malformed query)" : d.qname;
+      const dashed = (!enforced && d.verdict === "BLOCK") ? "observed" : "";
+      return `<div class="row ${isNew ? "fresh" : ""} v-${verdictClass(d.verdict)}" role="button" tabindex="0"
+                   data-id="${esc(d.id)}" aria-selected="${d.id === selectedId}">
+          <span class="edge" style="background:${hue}"></span>
+          <span class="id">${esc(d.id)}</span>
+          <span class="name">${esc(name)}</span>
+          ${badge(d.verdict, dashed)}
+          <span class="sc">${num(d.score, 2)}</span>
+        </div>`;
+    }).join("");
+
+    $("feed").innerHTML = markup;
+    seenIds = new Set(page.decisions.map((d) => d.id));
+
+    $("feed").querySelectorAll(".row").forEach((row) => {
+      const open = () => selectDecision(Number(row.dataset.id));
+      row.addEventListener("click", open);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+    });
+  } catch (err) {
+    setStatus("bad", "Database unreachable");
+    $("feed-error").innerHTML =
+      `<p class="alert">Cannot read decisions: ${esc(err.message)}</p>`;
+    $("feed").classList.add("stale");     /* keep the last view, dimmed */
+  }
+}
+
+/* -- the weight track --------------------------------------------------- */
+
+function verdictLevel(score, thresholds) {
+  if (thresholds.block_at !== undefined && score >= thresholds.block_at) return "block";
+  if (thresholds.flag_at !== undefined && score >= thresholds.flag_at) return "flag";
+  return "allow";
+}
+
+/** Draws score x weight = contribution, to scale, against the thresholds. */
+function weightTrack(score, explanation) {
+  const contributions = (explanation && explanation.contributions) || [];
+  const thresholds = (explanation && explanation.thresholds) || {};
+  const level = verdictLevel(score, thresholds);
+
+  const slots = contributions.length
+    ? contributions.map((c) => {
+        const weight = Number(c.weight) || 0;
+        const value = Math.max(0, Math.min(1, Number(c.score) || 0));
+        /* An excluded module gets a fixed sliver and no weight: it must never
+           widen the denominator the aggregate is divided by. */
+        const grow = c.counted ? Math.max(weight, 0.05) : 0.14;
+        const fill = c.counted
+          ? `<span class="fill" data-fill="${value}"
+                   style="background:var(--${level})"></span>` : "";
+        return `<div class="slot ${c.counted ? "" : "excluded"}"
+                     style="flex-grow:${grow}">${fill}
+            <span class="tag">${esc(c.module)}</span></div>`;
+      }).join("")
+    : `<div class="slot" style="flex-grow:1">
+         <span class="tag dim">no contributing signals</span></div>`;
+
+  const gate = (at, label) => (at === null || at === undefined) ? "" :
+    `<span class="gate ${score >= at ? "hit" : ""}" data-at="${at}"
+       style="left:${at * 100}%"><b>${esc(label)} ${at}</b></span>`;
+
+  /* Signals that contributed nothing to *this* decision, split by whether
+     they exist at all. Neither kind is ever drawn with a score. */
+  const absent = ROADMAP.filter((name) =>
+    !contributions.some((c) => c.module === name));
+  const missing = absent.map((name) => availableModules.includes(name)
+    ? `${name} &middot; not enabled` : `${name} &middot; not implemented`);
+
+  return `<div class="score-line">
+      <span class="value" id="score-value">0.000</span>
+      <span class="of">risk score &middot;
+        ${esc((explanation && explanation.method) || "no aggregation")}</span>
+    </div>
+    <div class="track-wrap">
+      <div class="track">${slots}</div>
+      ${gate(thresholds.flag_at, "flag")}${gate(thresholds.block_at, "block")}
+    </div>
+    ${missing.length ? `<div class="roadmap">${missing.map((m) =>
+      `<span>${m}</span>`).join("")}</div>` : ""}`;
+}
+
+/** Fills animate after insertion so the transition has a start state. */
+function animateTrack(root, score) {
+  requestAnimationFrame(() => {
+    root.querySelectorAll(".fill").forEach((fill) => {
+      fill.style.transform = `scaleX(${fill.dataset.fill})`;
+    });
+    const gates = [...root.querySelectorAll(".gate")]
+      .filter((g) => Number(score) >= Number(g.dataset.at));
+    const nearest = gates[gates.length - 1];
+    if (nearest && !REDUCED) {
+      nearest.classList.add("pulse");
+      setTimeout(() => nearest.classList.remove("pulse"), 500);
+    }
+  });
+
+  const target = root.querySelector("#score-value");
+  if (!target) return;
+
+  const to = Number(score) || 0;
+  if (REDUCED) { target.textContent = num(to, 3); lastScore = to; return; }
+
+  const from = lastScore, started = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - started) / 450);
+    const eased = 1 - Math.pow(1 - t, 3);
+    target.textContent = (from + (to - from) * eased).toFixed(3);
+    if (t < 1) requestAnimationFrame(step);
+    else lastScore = to;
+  };
+  requestAnimationFrame(step);
+}
+
+/* -- evidence ----------------------------------------------------------- */
+
+function featureList(features) {
+  const keys = Object.keys(features || {});
+  if (!keys.length) return "";
+  return `<dl class="features">` + keys.map((key) => {
+    const value = features[key];
+    const shown = (value !== null && typeof value === "object")
+      ? JSON.stringify(value) : String(value);
+    return `<dt>${esc(key)}</dt><dd>${esc(shown)}</dd>`;
+  }).join("") + `</dl>`;
+}
+
+/* One row per module: name, presentation state, score when the state has
+   one, whether it counted toward the aggregate, and the reason when it did
+   not. Every field here is read straight from the evidence the API already
+   returns — api/module_presentation.py is the one place that turns a
+   module's real status and features into a state, so this never guesses at
+   one from the raw score. */
+function renderModuleEvidence(modules, explanation) {
+  if (!modules || !modules.length) {
+    return `<p class="note">No module evidence was stored for this decision.</p>`;
+  }
+  const contributions = new Map(
+    ((explanation && explanation.contributions) || []).map((c) => [c.module, c]));
+
+  return modules.map((m, i) => {
+    const contribution = contributions.get(m.module);
+    const contributed = contribution ? contribution.counted : m.contributed;
+    const reason = (m.features && (m.features.detail || m.features.reason)) || "";
+    return `
+      <div class="module reveal" style="animation-delay:${i * 60}ms">
+        <div class="module-head">
+          <span class="module-name">${esc(m.module)}</span>
+          ${moduleStateBadge(m.state)}
+        </div>
+        <div class="math">${m.status === "ok"
+          ? `score ${num(m.score, 2)}`
+          : `no score &mdash; ${esc(m.status)}`} &middot;
+          ${num(m.latency_ms, 3)} ms &middot;
+          ${contributed ? "counted toward the aggregate" : "excluded from the aggregate"}</div>
+        ${!contributed && reason ? `<p class="note">${esc(reason)}</p>` : ""}
+        ${featureList(m.features)}
+      </div>`;
+  }).join("");
+}
+
+function contributionTrace(explanation) {
+  if (!explanation) {
+    return `<p class="note">No aggregation trace was stored for this decision.
+      Decisions made by the allow-all engine, or before the risk aggregator
+      existed, have none.</p>`;
+  }
+  const contributions = explanation.contributions || [];
+  const widest = Math.max(0.0001,
+    ...contributions.map((c) => Math.abs(c.weighted || 0)));
+
+  const lines = contributions.map((c, i) => `
+      <div class="module reveal" style="animation-delay:${i * 60}ms">
+        <div class="module-head">
+          <span class="module-name">${esc(c.module)}</span>
+          <span class="math">${num(c.score, 2)} &times; ${num(c.weight, 2)}
+            = ${num(c.weighted, 3)}${c.counted ? "" : " &middot; not counted"}</span>
+        </div>
+        <div class="contrib"><i class="${c.counted ? "" : "excluded"}"
+          data-fill="${Math.abs(c.weighted || 0) / widest}"></i></div>
+      </div>`).join("");
+
+  const excluded = explanation.excluded || [];
+  return lines + `<dl class="kv" style="margin-top:10px">
+      <dt>counted weight</dt><dd class="mono">${num(explanation.counted_weight, 2)}</dd>
+      ${excluded.length ? `<dt>excluded</dt><dd class="mono">${esc(excluded.join(", "))}</dd>` : ""}
+      ${explanation.reason ? `<dt>reason</dt><dd>${esc(explanation.reason)}</dd>` : ""}
+    </dl>` + (explanation.weights_are_tuned === false
+      ? `<p class="note">Weights are configured defaults. They have not been
+           tuned against measured false positives.</p>` : "");
+}
+
+function enforcementBlock(enforcement) {
+  if (!enforcement) return "";
+  const applied = enforcement.applied;
+  return `<fieldset><legend>Enforcement</legend>
+      <dl class="kv">
+        <dt>Would block</dt><dd>${enforcement.would_block ? "yes" : "no"}</dd>
+        <dt>Enforcement on</dt><dd>${enforcement.enabled ? "yes" : "no"}</dd>
+        <dt>Acted on</dt><dd><strong>${applied
+          ? "yes — the query was blocked"
+          : "no — the query was forwarded"}</strong></dd>
+      </dl>
+      ${enforcement.not_applied_reason
+        ? `<p class="note">${esc(enforcement.not_applied_reason)}</p>` : ""}
+    </fieldset>`;
+}
+
+function revealIn(root) {
+  requestAnimationFrame(() => {
+    root.querySelectorAll(".reveal").forEach((el) => el.classList.add("in"));
+    root.querySelectorAll(".contrib > i").forEach((bar) => {
+      bar.style.transform = `scaleX(${bar.dataset.fill})`;
+    });
+  });
+}
+
+async function selectDecision(id) {
+  selectedId = id;
+  $("feed").querySelectorAll(".row").forEach((row) =>
+    row.setAttribute("aria-selected", String(Number(row.dataset.id) === id)));
+  $("investigation").classList.add("open");
+  $("trace-id").textContent = `decision ${id}`;
+
+  const trace = $("trace");
+  trace.classList.add("leaving");
+  scanning(true);
+  runRail($("head-rail"));
+
+  try {
+    const evidence = await get(`/decisions/${id}/evidence`);
+    const explanation = evidence.explanation;
+    const enforcement = explanation && explanation.enforcement;
+    const applied = enforcement && enforcement.applied;
+
+    const modules = renderModuleEvidence(evidence.modules, explanation);
+
+    trace.classList.remove("leaving");
+    trace.innerHTML = `
+      <dl class="kv reveal">
+        <dt>name</dt><dd class="mono">${esc(evidence.qname || "(malformed query)")}</dd>
+        <dt>Policy verdict</dt>
+        <dd>${badge(evidence.verdict, applied ? "bloom" : "observed")}
+          ${applied ? "" : `<span class="dim" style="font-size:11.5px">
+            recorded, not enforced</span>`}</dd>
+      </dl>
+      ${explanation && explanation.summary
+        ? `<p class="summary reveal" style="animation-delay:60ms">
+             ${esc(explanation.summary)}</p>` : ""}
+      <div class="reveal" style="animation-delay:80ms">
+        ${weightTrack(evidence.score, explanation)}</div>
+      <div class="reveal" style="animation-delay:140ms">
+        ${enforcementBlock(enforcement)}</div>
+      <fieldset class="reveal" style="animation-delay:200ms">
+        <legend>Signals</legend>${modules}</fieldset>
+      <fieldset class="reveal" style="animation-delay:260ms">
+        <legend>How the score was reached</legend>
+        ${contributionTrace(explanation)}</fieldset>`;
+
+    revealIn(trace);
+    animateTrack(trace, evidence.score);
+  } catch (err) {
+    trace.classList.remove("leaving");
+    trace.innerHTML = `<p class="alert">Cannot load evidence: ${esc(err.message)}</p>`;
+  } finally {
+    scanning(false);
+  }
+}
+
+/* -- lookup ------------------------------------------------------------- */
+
+async function runLookup() {
+  const field = $("lookup-domain");
+  const domain = field.value.trim();
+  if (!domain) return;
+
+  field.classList.remove("invalid");
+  $("lookup-go").disabled = true;
+  scanning(true);
+  runRail($("head-rail"));
+  $("lookup-out").innerHTML =
+    `<p class="dim" style="margin-top:12px">Checking&hellip;</p>`;
+
+  try {
+    const result = await send("/lookup", "POST", { domain });
+    const explanation = result.explanation;
+    lastScore = 0;
+    $("lookup-out").innerHTML = `
+      <dl class="kv reveal" style="margin-top:12px">
+        <dt>name</dt><dd class="mono">${esc(result.qname)}</dd>
+        <dt>Policy verdict</dt><dd>${badge(result.verdict, "observed")}</dd>
+        <dt>evaluated in</dt><dd class="mono">${num(result.evaluation_ms, 3)} ms</dd>
+      </dl>
+      ${explanation && explanation.summary
+        ? `<p class="summary reveal" style="animation-delay:60ms">
+             ${esc(explanation.summary)}</p>` : ""}
+      <div class="reveal" style="animation-delay:80ms">
+        ${weightTrack(result.score, explanation)}</div>
+      <fieldset class="reveal" style="animation-delay:160ms">
+        <legend>Signals</legend>${renderModuleEvidence(result.modules, explanation)}</fieldset>
+      <fieldset class="reveal" style="animation-delay:220ms">
+        <legend>How the score was reached</legend>
+        ${contributionTrace(explanation)}</fieldset>`;
+    revealIn($("lookup-out"));
+    animateTrack($("lookup-out"), result.score);
+  } catch (err) {
+    field.classList.add("invalid");
+    $("lookup-out").innerHTML =
+      `<p class="alert" style="margin-top:12px">${esc(err.message)}</p>`;
+  } finally {
+    $("lookup-go").disabled = false;
+    scanning(false);
+  }
+}
+
+/* -- configuration ------------------------------------------------------ */
+
+function renderMode(mode) {
+  const live = (mode.modules || []).map((m) => m.name);
+  /* `mode.modules` is the running engine's own module list — not a guess,
+     not a roadmap. A module in it with enabled:true is genuinely scoring
+     every query this process evaluates, so it is labelled ACTIVE rather
+     than left to an unchecked-implies-off checkbox to communicate. */
+  const modules = (mode.modules || []).map((m) => `
+      <label style="display:flex; gap:7px; align-items:center; margin:3px 0">
+        <input type="checkbox" data-module="${esc(m.name)}"
+          ${m.enabled ? "checked" : ""}>
+        <span class="mono">${esc(m.name)}</span>
+        <span class="badge ${m.enabled ? "state-active" : "state-inactive"}">
+          ${m.enabled ? "ACTIVE" : "DISABLED"}</span></label>`).join("");
+
+  availableModules = mode.available_modules || [];
+  const idle = availableModules.filter((name) => !live.includes(name));
+  const planned = ROADMAP.filter((name) =>
+    !live.includes(name) && !availableModules.includes(name));
+
+  $("mode").innerHTML = `
+    <dl class="kv">
+      <dt>engine</dt><dd class="mono">${esc(mode.engine)}</dd>
+      <dt>flag at</dt><dd class="mono">${esc(mode.thresholds.flag_at)}</dd>
+      <dt>block at</dt><dd class="mono">${esc(mode.thresholds.block_at)}</dd>
+      <dt>block response</dt><dd class="mono">${esc(mode.block_response)}</dd>
+      <dt>fail mode</dt><dd class="mono">${esc(mode.enforcement.fail_mode)}</dd>
+    </dl>
+    <fieldset style="margin-top:12px"><legend>Signals</legend>${modules}
+      <label style="display:flex; gap:7px; align-items:center; margin:3px 0">
+        <input type="checkbox" id="mode-enforce"
+          ${mode.enforcement.enabled ? "checked" : ""}> enforcement</label>
+    </fieldset>
+    ${idle.length ? `<div class="roadmap">${idle.map((m) =>
+      `<span>${esc(m)} &middot; implemented, not enabled</span>`).join("")}</div>` : ""}
+    ${planned.length ? `<div class="roadmap">${planned.map((m) =>
+      `<span>${esc(m)} &middot; not implemented</span>`).join("")}</div>` : ""}
+    <p class="note"><strong>These switches change this API process only.</strong>
+      ${esc(mode.scope)}</p>
+    <p class="note dim" id="mode-status"></p>`;
+
+  $("mode").querySelectorAll("[data-module]").forEach((box) => {
+    box.addEventListener("change", () =>
+      putMode({ modules: { [box.dataset.module]: box.checked } }));
+  });
+  $("mode-enforce").addEventListener("change", (event) =>
+    putMode({ enforce: event.target.checked }));
+}
+
+async function putMode(payload) {
+  try {
+    const mode = await send("/mode", "PUT", payload);
+    renderMode(mode);
+    $("mode-status").textContent = "Changed: " + (mode.changed || []).join(", ")
+      + " — the running DNS proxy is unaffected.";
+  } catch (err) {
+    await loadMode();
+    $("mode-status").textContent = "Not changed: " + err.message;
+  }
+}
+
+async function loadMode() {
+  try {
+    renderMode(await get("/mode"));
+  } catch (err) {
+    $("mode").innerHTML =
+      `<p class="alert">Cannot read the configuration: ${esc(err.message)}</p>`;
+  }
+}
+
+/* -- wiring ------------------------------------------------------------- */
+
+function setAuto(on) {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (on) timer = setInterval(() => { loadFeed(); loadStats(); loadAlerts(); }, 5000);
+}
+
+$("refresh").addEventListener("click", () => { loadFeed(); loadStats(); loadAlerts(); });
+$("filter-verdict").addEventListener("change", loadFeed);
+$("filter-qname").addEventListener("input", loadFeed);
+$("auto").addEventListener("change", (e) => setAuto(e.target.checked));
+$("lookup-go").addEventListener("click", runLookup);
+$("lookup-domain").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") runLookup();
+});
+$("back").addEventListener("click", () =>
+  $("investigation").classList.remove("open"));
+
+/* Signing out destroys the session server-side, so a copy of the cookie
+   captured beforehand is useless afterwards. Clearing it in the browser
+   alone would not achieve that. */
+$("signout").addEventListener("click", async () => {
+  try {
+    await fetch("/auth/logout", { method: "POST",
+                                  credentials: "same-origin" });
+  } finally {
+    window.location.replace("/login");
+  }
+});
+
+/* Show the control only when there is a session to end. */
+(async () => {
+  try {
+    const state = await get("/auth/session");
+    if (state.auth_enabled && state.authenticated) {
+      $("signout").style.display = "inline-flex";
+      $("signout").title = `Signed in as ${state.username}`;
+    }
+  } catch (err) {
+    /* handleUnauthorised has already redirected. */
+  }
+})();
+
+window.addEventListener("resize", () => {
+  buildRail($("head-rail"), Math.max(320, Math.min(560, window.innerWidth - 60)), 46);
+  $("head-rail").classList.add("settled");
+  lightStages($("head-rail"), STAGES.length);
+});
+
+/* Requests start immediately; the intro never gates them. */
+startIntro();
+loadStats();
+loadFeed();
+loadAlerts();
+loadMode();
+setAuto(true);
+</script>
+</body>
+</html>
